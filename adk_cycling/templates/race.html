@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Race plan · Health Coach{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}
+<style>
+  .back { color: var(--accent); text-decoration: none; font-size: 0.88rem; display: inline-block; padding: 0.4rem 0; }
+  h3 { font-size: 0.88rem; font-weight: 600; margin: 1.1rem 0 0.3rem; }
+  .when { display: grid; grid-template-columns: 6.6rem 1fr; gap: 0.8rem; padding: 0.6rem 0; border-top: 1px solid var(--border); font-size: 0.9rem; line-height: 1.45; } .when:first-of-type { border-top: 0; } .when b { font-weight: 600; }
+  .list { margin-left: 1.1rem; font-size: 0.9rem; line-height: 1.5; } .list li { margin-bottom: 0.5rem; }
+  .kit label { display: flex; align-items: center; gap: 0.7rem; min-height: 44px; border-top: 1px solid var(--border); font-size: 0.9rem; cursor: pointer; } .kit input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; } .kit input:checked + span { color: var(--text-muted); text-decoration: line-through; }
+</style>{% endblock %}
+{% block content %}<main class="page"><a class="back" href="/season">‹ Races</a><div id="root" class="sub">Loading your race…</div></main>{% endblock %}
+{% block page_script %}
+<script>
+  async function load() {
+    const S = await api('/api/season'), id = new URLSearchParams(location.search).get('id'), r = S.races.find(x => x.id === id);
+    if (!r || !r.plan) throw new Error(r ? 'That race has been and gone. Its result is on the Races page.' : "That race isn't in your calendar.");
+    const e = r.estimate, x = r.rating, P = r.plan, key = 'cc-kit-' + r.id;
+    let ticked = []; try { ticked = JSON.parse(localStorage.getItem(key)) || []; } catch (_) {}
+    $('root').className = '';
+    $('root').innerHTML = `<div class="page-head race-head"><div><h1>${esc(r.name)}</h1><p class="sub">${day(r.date, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'})}${r.start ? ', ' + esc(r.start) : ''}${r.location ? ' · ' + esc(r.location) : ''}<br>${legText(r)}</p></div>
+        <div class="big num">${r.days}<small>${r.days === 1 ? 'day' : 'days'}</small></div></div>
+      <section class="card"><div class="race-head" style="align-items:center;margin-bottom:0.6rem"><h2 style="margin:0">Will you be ready?</h2><span class="rag rag-${x.rag}">${x.label}</span></div>${x.parts.map(ragRow).join('')}
+        ${r.legs.length > 1 ? `<p class="sub" style="margin-top:0.6rem">${r.bricks ? `You've done ${r.bricks} brick${r.bricks === 1 ? '' : 's'} in the last 8 weeks.` : 'No bricks in the last 8 weeks.'} Aim for four in the 8 weeks before the race.</p>` : ''}
+        <p class="sub" style="margin-top:0.6rem">This is about being ready by race day, not today. It's a guide from your recordings and check-ins, not medical advice.</p></section>
+      <section class="card"><h2>Time and pacing</h2>${e ? `${legsHtml(e)}<p class="sub">Estimate today: <b class="num" style="color:var(--text)">${clock(e.low_s)} to ${clock(e.high_s)}</b>, from ${esc(e.basis)}.${e.t1_s || e.t2_s ? ` Allows ${[e.t1_s, e.t2_s].filter(Boolean).map(clock).join(' and ')} for transitions.` : ''}</p>` : `<p class="sub">For a time estimate, record ${S.missing.join(' and ')}.</p>`}
+        ${P.pacing.map(p => `<div class="row s-${p.sport}"><div><span class="dot"></span>${p.leg}, ${p.km} km${p.aim ? ', ' + p.aim : ''}<small>${esc(p.text)}</small></div></div>`).join('')}
+        ${e ? `<h3>Where the time is</h3>${e.gains.map(g => `<div class="row"><span>${g.label}</span><span class="num">−${clock(g.secs)}</span></div>`).join('')}` : ''}</section>
+      <section class="card"><h2>On the day</h2>${P.timeline.map(t => `<div class="when"><b>${esc(t.when)}</b><span>${esc(t.text)}</span></div>`).join('')}${r.start ? '' : '<p class="sub" style="margin-top:0.6rem">Add the start time on the Races page to see clock times.</p>'}</section>
+      <section class="card"><h2>Food and drink</h2><ul class="list">${P.fuel.map(f => `<li>${esc(f)}</li>`).join('')}</ul></section>
+      ${P.tips.length ? `<section class="card"><h2>Worth knowing</h2><ul class="list">${P.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>` : ''}
+      <section class="card kit"><h2>Kit list</h2><p class="sub">Ticks are kept on this device.</p>${P.kit.map(g => `<h3>${g.group}</h3>${g.items.map(i => `<label><input type="checkbox" value="${esc(i)}" ${ticked.includes(i) ? 'checked' : ''}><span>${esc(i)}</span></label>`).join('')}`).join('')}</section>`;
+    document.querySelectorAll('.kit input').forEach(b => b.onchange = () => localStorage.setItem(key, JSON.stringify([...document.querySelectorAll('.kit input:checked')].map(i => i.value))));
+  }
+  load().catch(fail);
+</script>
+{% endblock %}

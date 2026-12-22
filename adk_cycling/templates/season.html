@@ -9,15 +9,12 @@
   .p-foundation { --c: var(--accent); } .p-build { --c: var(--green); } .p-sharpen { --c: var(--amber); }
   .p-taper { --c: var(--watts); } .p-race_season { --c: var(--purple); } .p-recover, .p-off { --c: var(--text-muted); }
   .ends { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--text-muted); }
-  .race-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
-  .race-head h2 { margin-bottom: 0.15rem; font-size: 1.1rem; }
-  .big { font-size: 1.6rem; font-weight: 700; line-height: 1.1; text-align: right; } .big small { display: block; font: 400 0.76rem 'Inter', sans-serif; color: var(--text-muted); }
-  .legs { display: flex; gap: 2px; margin: 1rem 0 0.8rem; }
-  .legs div { min-width: 5px; } .legs i { display: block; height: 12px; border-radius: 3px; background: var(--leg); }
-  .legs span { display: block; font-size: 0.76rem; color: var(--text-muted); margin-top: 0.3rem; white-space: nowrap; } .legs b { display: block; color: var(--text); font-size: 0.88rem; }
-  .s-t { --leg: var(--text-muted); }
   h3 { font-size: 0.88rem; font-weight: 600; margin: 1.1rem 0 0.3rem; }
-  .gate { padding: 0.45rem 0; font-size: 0.86rem; } .gate > div:first-child { display: flex; justify-content: space-between; gap: 1rem; }
+  .rampkey { display: flex; gap: 1rem; font-size: 0.8rem; color: var(--text-muted); margin: 0.9rem 0 0.3rem; }
+  .ramp { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin-top: 0.35rem; } .ramp i { flex: 1; min-width: 2px; border-radius: 2px 2px 0 0; background: var(--leg); opacity: 0.45; } .ramp i.now, .ramp i.race { opacity: 1; }
+  details { margin-top: 0.8rem; } summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; padding: 0.4rem 0; }
+  .wk { width: 100%; border-collapse: collapse; font-size: 0.85rem; } .wk td, .wk th { padding: 0.45rem 0; border-top: 1px solid var(--border); text-align: right; } .wk th { font-weight: 500; color: var(--text-muted); border: 0; } .wk td:first-child, .wk th:first-child { text-align: left; } .wk small { display: block; color: var(--text-muted); }
+  a.open { display: block; text-decoration: none; color: inherit; }
   .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
   dialog { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 14px; padding: 1.3rem; width: min(440px, calc(100vw - 2rem)); margin: auto; }
   dialog::backdrop { background: rgba(0,0,0,0.6); }
@@ -35,6 +32,7 @@
     <label class="field">Run 2 (km)<input name="run2_km" type="number" step="0.1" min="0" value="2.5" required></label></div>
   <p class="sub" style="margin:-0.2rem 0 0.8rem">Use 0 for a leg it doesn't have.</p>
   <label class="field">How much does it matter?<select name="priority"><option value="A">A: the one I'm training for</option><option value="B" selected>B: matters, worth a rest beforehand</option><option value="C">C: a training day with a number on</option></select></label>
+  <label class="field">Start time, if you know it<input name="start" type="time"></label>
   <label class="field">Where<input name="location" maxlength="120"></label>
   <div style="display:flex;gap:0.6rem;justify-content:flex-end"><button type="button" class="btn-quiet" id="cancel">Cancel</button><button class="btn" id="save-race">Save race</button></div>
   <div class="err" id="race-err" role="alert"></div></form></dialog>
@@ -42,19 +40,28 @@
 {% block page_script %}
 <script>
   let S, editId = null;
-  const LEG = [['run1_s', 'Run', 'run'], ['t1_s', 'T1', 't'], ['bike_s', 'Bike', 'ride'], ['t2_s', 'T2', 't'], ['run2_s', 'Run', 'run']];
-  const legsHtml = e => `<div class="legs">${LEG.filter(([k]) => e[k]).map(([k, l, c]) => `<div class="s-${c}" style="flex:${e[k]} 1 0"><i title="${l} ${clock(e[k])}"></i>${c === 't' ? '' : `<span>${l}<b class="num">${clock(e[k])}</b></span>`}</div>`).join('')}</div>`;
+  const KIND = {build: '', easy: 'Easy week', taper: 'Easing off', recover: 'Recovery', race: ''};
+  const btns = r => `<div style="display:flex;gap:0.5rem;margin-top:1rem">${r.plan ? `<a class="btn" style="text-decoration:none;padding:0.45rem 0.9rem;font-size:0.82rem" href="/race?id=${encodeURIComponent(r.id)}">Race plan</a>` : ''}<button class="btn-quiet" data-edit="${esc(r.id)}">Edit</button><button class="btn-quiet" data-del="${esc(r.id)}">Delete</button></div>`;
 
   function raceHtml(r) {
-    const e = r.estimate, past = r.days < 0;
+    const past = r.days < 0, x = r.rating;
     return `<section class="card"><div class="race-head"><div><h2>${esc(r.name)}</h2>
-        <div class="sub">${day(r.date, {weekday: 'short', day: 'numeric', month: 'long', year: 'numeric'})}${r.location ? ' · ' + esc(r.location) : ''}<br>${r.legs.map(k => `${r[k + '_km']} km ${k === 'bike' ? 'bike' : 'run'}`).join(', ')} · ${r.priority} race</div></div>
+        <div class="sub">${day(r.date, {weekday: 'short', day: 'numeric', month: 'long', year: 'numeric'})}${r.location ? ' · ' + esc(r.location) : ''}<br>${legText(r)} · ${r.priority} race</div></div>
         <div class="big num">${past ? (r.result ? clock(r.result.total_s) : 'Done') : r.days}<small>${past ? (r.result ? 'total' : '') : r.days === 1 ? 'day' : 'days'}</small></div></div>
       ${r.result ? legsHtml(r.result) + `<p class="sub">From your recordings.${r.legs.length > 1 ? ` Transitions: ${[r.legs[0] === 'run1' && r.result.t1_s, r.legs.includes('run2') && r.result.t2_s].filter(x => x !== false).map(clock).join(' and ')}.` : ''}</p>` : ''}
-      ${e && !r.result ? `${legsHtml(e)}<p class="sub">Estimate today: <b class="num" style="color:var(--text)">${clock(e.low_s)} to ${clock(e.high_s)}</b>, from ${esc(e.basis)}.${e.t1_s || e.t2_s ? ` Allows ${[e.t1_s, e.t2_s].filter(Boolean).map(clock).join(' and ')} for transitions.` : ''}</p>
-        <h3>Where the time is</h3>${e.gains.map(g => `<div class="row"><span>${g.label}</span><span class="num">−${clock(g.secs)}</span></div>`).join('')}` : ''}
-      ${r.gates ? `<h3>Ready to race?</h3>${r.gates.map(g => `<div class="gate"><div><span>${g.label}</span><span class="num">${g.have} of ${g.need}</span></div><div class="bar"><i class="${g.pct >= 100 ? 'full' : ''}" style="width:${g.pct}%"></i></div></div>`).join('')}` : ''}
-      <div style="display:flex;gap:0.5rem;margin-top:1rem"><button class="btn-quiet" data-edit="${esc(r.id)}">Edit</button><button class="btn-quiet" data-del="${esc(r.id)}">Delete</button></div></section>`;
+      ${x && !r.result ? `<div style="margin-top:0.8rem;display:flex;align-items:center;gap:0.7rem;flex-wrap:wrap"><span class="rag rag-${x.rag}">${x.label}</span>${x.weakest ? `<span class="sub">Weakest: ${x.weakest.toLowerCase()}</span>` : ''}</div>` : ''}
+      ${btns(r)}</section>`;
+  }
+
+  function longHtml() {
+    const L = S.long, B = S.build_up;
+    if (!L) return '';
+    const one = (k, name) => L[k] ? `<div class="row s-${k}"><div><span class="dot"></span>Long ${name}<small>${L[k].done ? `Done: ${L[k].did_km} km` : `About ${Math.floor(L[k].minutes / 60) ? Math.floor(L[k].minutes / 60) + ' h ' : ''}${L[k].minutes % 60 ? L[k].minutes % 60 + ' min' : ''}, all easy`}</small></div><span class="num">${L[k].km} km${L[k].done ? ' ✓' : ''}</span></div>` : '';
+    const ramp = (k, name) => { const m = Math.max(...B.map(w => w[k] || 0)); return m ? `<div class="s-${k}"><div class="rampkey"><span>Long ${name}, up to ${m} km</span></div><div class="ramp" role="img" aria-label="Long ${name} week by week, up to ${m} km">${B.map((w, i) => `<i class="${i ? '' : 'now'}${w.races.length ? ' race' : ''}" style="height:${(w[k] || 0) / m * 100}%" title="${day(w.week)}: ${w[k] || 0} km"></i>`).join('')}</div></div>` : ''; };
+    return `<section class="card"><h2>Your long days this week</h2>${L.races.length ? `<p class="sub">${esc(L.races.join(' and '))} is this week's long day.</p>` : (KIND[L.kind] ? `<p class="sub">${KIND[L.kind]}, so they're shorter.</p>` : '') + one('run', 'run') + one('ride', 'ride')}
+      ${ramp('run', 'run')}${ramp('ride', 'ride')}
+      <p class="sub" style="margin-top:0.7rem">Never more than 10% beyond your longest of the last month. Brighter bars are this week and race weeks. Miss a week and the rest adjusts.</p>
+      <details><summary>Every week to your last race</summary><table class="wk"><thead><tr><th>Week of</th><th>Run</th><th>Ride</th></tr></thead><tbody>${B.map(w => `<tr><td>${day(w.week, {day: 'numeric', month: 'short'})}<small>${esc(w.races.join(', ') || KIND[w.kind])}</small></td><td class="num">${w.run ? w.run + ' km' : '–'}</td><td class="num">${w.ride ? w.ride + ' km' : '–'}</td></tr>`).join('')}</tbody></table></details></section>`;
   }
 
   function render() {
@@ -66,7 +73,8 @@
         <div class="strip" style="margin-top:1rem">${S.timeline.map((b, i) => `<div class="p-${b.phase}${i ? '' : ' now'}" style="flex:${b.days} 1 0" title="${esc(b.label)}: ${day(b.start)} to ${day(b.end)}"></div>`).join('')}</div>
         <div class="ends"><span>Today</span><span>${day(S.timeline.at(-1)?.end || S.window[1], {day: 'numeric', month: 'short'})}</span></div>
         <div class="key">${S.timeline.filter((b, i, t) => t.findIndex(x => x.phase === b.phase) === i).map(b => `<span class="p-${b.phase}"><i></i>${esc(b.label)}</span>`).join('')}</div></section>
-      ${upcoming.map(raceHtml).join('') || `<section class="card"><h2>No races yet</h2><p class="sub">Add your first one and the season strip counts back from it. You'll also get a time estimate and a checklist of what to be able to do by race day.</p></section>`}
+      ${longHtml()}
+      ${upcoming.map(raceHtml).join('') || `<section class="card"><h2>No races yet</h2><p class="sub">Add your first one and the season strip counts back from it. You'll also get a readiness rating, a time estimate and a plan for the day.</p></section>`}
       ${S.missing.length && upcoming.length ? `<p class="sub" style="margin:0 0 1rem">For a time estimate, record ${S.missing.join(' and ')}.</p>` : ''}
       <section class="card"><h2>Bricks</h2>${S.bricks.length ? S.bricks.map(b => `<div class="row"><div>${b.ride_km} km ride, ${b.run_km} km run<small>${day(b.date)} · ${b.gap_min} min changeover</small></div>
         <span class="num">${b.run_pace_s ? clock(b.run_pace_s) + '/km' : ''}${b.slowdown_pct != null ? `<small style="text-align:right">${b.slowdown_pct > 0 ? b.slowdown_pct + '% slower' : b.slowdown_pct < 0 ? -b.slowdown_pct + '% faster' : 'same pace'}</small>` : ''}</span></div>`).join('') : '<p class="sub">A brick is a ride followed straight away by a run. Start one within 45 minutes of finishing a ride and it shows up here, with how much your legs faded.</p>'}</section>
@@ -88,14 +96,14 @@
   function open_(r) {
     $('race-form').reset(); $('race-err').textContent = ''; editId = r ? r.id : null;
     $('dlg-title').textContent = r ? 'Edit race' : 'Add a race';
-    if (r) { ['name', 'date', 'run1_km', 'bike_km', 'run2_km', 'priority', 'location'].forEach(k => F[k].value = r[k] ?? ''); $('preset').value = [r.run1_km, r.bike_km, r.run2_km].join(','); if ($('preset').selectedIndex < 0) $('preset').value = ''; }
+    if (r) { ['name', 'date', 'run1_km', 'bike_km', 'run2_km', 'priority', 'start', 'location'].forEach(k => F[k].value = r[k] ?? ''); $('preset').value = [r.run1_km, r.bike_km, r.run2_km].join(','); if ($('preset').selectedIndex < 0) $('preset').value = ''; }
     $('dlg').showModal();
   }
   $('preset').onchange = e => { if (e.target.value) [F.run1_km.value, F.bike_km.value, F.run2_km.value] = e.target.value.split(','); };
   $('cancel').onclick = () => $('dlg').close();
   $('race-form').onsubmit = async e => {
     e.preventDefault(); $('save-race').disabled = true;
-    const body = Object.fromEntries(['name', 'date', 'run1_km', 'bike_km', 'run2_km', 'priority', 'location'].map(k => [k, F[k].value]));
+    const body = Object.fromEntries(['name', 'date', 'run1_km', 'bike_km', 'run2_km', 'priority', 'start', 'location'].map(k => [k, F[k].value]));
     if (editId) body.id = editId;
     try { await post('/api/season/race', body); $('dlg').close(); await load(); } catch (err) { $('race-err').textContent = err.message; }
     $('save-race').disabled = false;

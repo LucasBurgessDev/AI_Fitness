@@ -90,10 +90,10 @@ def next_up(now: datetime, day: dict[str, Any], log: dict[str, Any], stats: list
     raced = needed <= {du.sport(a["activity_type"]) for a in acts} or any(du.sport(a["activity_type"]) == "multisport" for a in acts)
     if race and race["days"] == 0 and not raced:
         add(100, "race", f"Race day: {race['name']}", "Eat what you've practised, start easier than feels right, and enjoy it.",
-            "Open race plan", "/season", skip=False)
+            "Open race plan", f"/race?id={race.get('id', '')}", skip=False)
     if race and race["days"] == 1 and t >= 15:
         add(88, "race-eve", f"{race['name']} is tomorrow", "Lay your kit out tonight, eat something familiar and get to bed early.",
-            "Open race plan", "/season")
+            "Open race plan", f"/race?id={race.get('id', '')}")
 
     # ── Morning ──
     if t < MORNING_ENDS:
