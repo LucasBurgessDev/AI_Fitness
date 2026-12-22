@@ -590,6 +590,29 @@ async def api_mind(request: Request):
     return await _season_json("get_mind")
 
 
+@app.get("/review", response_class=HTMLResponse)
+async def review_page(request: Request):
+    return _season_page(request, "review.html")
+
+
+@app.get("/api/review")
+async def api_review(request: Request, week: str = ""):
+    _require_session(request)
+    from datetime import date
+    if week:
+        try:
+            date.fromisoformat(week)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="That isn't a date.")
+    return await _season_json("get_review", week)
+
+
+@app.get("/api/patterns")
+async def api_patterns(request: Request):
+    _require_session(request)
+    return await _season_json("get_patterns")
+
+
 @app.get("/achievements", response_class=HTMLResponse)
 async def achievements_page(request: Request):
     return _season_page(request, "achievements.html")
@@ -649,8 +672,9 @@ def _clean_race(body: dict) -> dict:
         raise HTTPException(status_code=400, detail="A race needs a name, a date and three distances.")
     if not race["name"] or race["priority"] not in ("A", "B", "C"):
         raise HTTPException(status_code=400, detail="A race needs a name and a priority of A, B or C.")
-    if not all(0 < race[k] <= 300 for k in ("run1_km", "bike_km", "run2_km")):
-        raise HTTPException(status_code=400, detail="Distances must be between 0 and 300 km.")
+    km = [race[k] for k in ("run1_km", "bike_km", "run2_km")]
+    if not all(0 <= x <= 300 for x in km) or not any(km):
+        raise HTTPException(status_code=400, detail="Give at least one distance, up to 300 km. Use 0 for a leg it doesn't have.")
     return race
 
 
@@ -835,8 +859,9 @@ async def calories_page(request: Request):
 
 @app.get("/api/calories")
 async def api_calories(request: Request, days: int = 35):
-    """Return Garmin calorie burn + user-entered food calories for the last N days."""
+    """Return Garmin calorie burn + food eaten for the last N days."""
     _require_session(request)
+    import season_data
     from google.cloud import bigquery
 
     client = bigquery.Client(project=PROJECT_ID)
@@ -851,8 +876,8 @@ async def api_calories(request: Request, days: int = 35):
           QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
         ),
         eaten AS (
-          SELECT date, calories_eaten, sugar_g, protein_g, notes
-          FROM `{PROJECT_ID}.garmin.calorie_entries`
+          SELECT date, calories_eaten, sugar_g, protein_g, notes, from_garmin, logged
+          FROM {season_data.food_days()}
           WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL {days} DAY))
         )
         SELECT
@@ -864,6 +889,8 @@ async def api_calories(request: Request, days: int = 35):
           e.sugar_g,
           e.protein_g,
           e.notes,
+          e.from_garmin,
+          e.logged,
           CASE WHEN g.calories_burned IS NOT NULL AND e.calories_eaten IS NOT NULL
                THEN g.calories_burned - e.calories_eaten ELSE NULL END AS net_calories
         FROM garmin g
@@ -899,8 +926,12 @@ async def api_calories(request: Request, days: int = 35):
         "protein_g": [],
         "net_calories": [],
         "notes": [],
+        "from_garmin": [],
+        "part_logged": [],
     }
     for row in rows:
+        data["from_garmin"].append(bool(row["from_garmin"]))
+        data["part_logged"].append(row["calories_eaten"] is not None and not row["logged"])
         data["dates"].append(str(row["date"]))
         data["calories_burned"].append(int(row["calories_burned"]) if row["calories_burned"] else None)
         data["calories_active"].append(int(row["calories_active"]) if row["calories_active"] else None)
@@ -1574,6 +1605,7 @@ class _GoalsDataError(Exception):
 
 async def _compute_goals_data(email: str) -> dict:
     from google.cloud import bigquery
+    import season_data
     from datetime import date, timedelta
 
     client = bigquery.Client(project=PROJECT_ID)
@@ -1663,8 +1695,8 @@ async def _compute_goals_data(email: str) -> dict:
       QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
     )
     SELECT COUNT(*) AS days, SUM(b.cals_total) AS total_burned, SUM(e.calories_eaten) AS total_eaten
-    FROM burned b JOIN `{PROJECT_ID}.garmin.calorie_entries` e USING (date)
-    WHERE b.cals_total IS NOT NULL AND e.calories_eaten IS NOT NULL
+    FROM burned b JOIN {season_data.food_days()} e USING (date)
+    WHERE b.cals_total IS NOT NULL AND e.logged
     """
 
     this_week_sql = f"""
@@ -2253,72 +2285,6 @@ async def push_test(request: Request):
     return JSONResponse({"sent": sent})
 
 
-async def _build_weekly_digest(project_id: str) -> tuple[str, str]:
-    """Query BQ for a week summary and return (title, body) for a push notification."""
-    import asyncio
-    import bq_cache
-    from google.cloud import bigquery
-
-    client = bigquery.Client(project=project_id)
-
-    activity_sql = f"""
-    WITH deduped AS (
-      SELECT date, distance_m, duration_s
-      FROM `{project_id}.garmin.garmin_activities`
-      WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_TRUNC(DATE_SUB(CURRENT_DATE(), INTERVAL 0 WEEK), WEEK(MONDAY)))
-        AND date < CURRENT_DATE()
-      QUALIFY ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY run_date DESC) = 1
-    )
-    SELECT COUNT(DISTINCT date) AS active_days,
-           ROUND(COALESCE(SUM(distance_m),0)/1000, 1) AS total_km,
-           ROUND(COALESCE(SUM(duration_s),0)/3600, 1) AS total_hours
-    FROM deduped
-    """
-
-    weight_sql = f"""
-    SELECT weight_lbs FROM `{project_id}.garmin.garmin_stats`
-    WHERE weight_lbs IS NOT NULL
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
-    ORDER BY date DESC LIMIT 1
-    """
-
-    sleep_sql = f"""
-    SELECT ROUND(AVG(sleep_total_hr), 1) AS avg_sleep
-    FROM `{project_id}.garmin.garmin_stats`
-    WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_TRUNC(DATE_SUB(CURRENT_DATE(), INTERVAL 0 WEEK), WEEK(MONDAY)))
-      AND date < CURRENT_DATE()
-      AND sleep_total_hr IS NOT NULL
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
-    """
-
-    try:
-        act_rows, weight_rows, sleep_rows = await asyncio.gather(
-            asyncio.to_thread(bq_cache.query, client, activity_sql),
-            asyncio.to_thread(bq_cache.query, client, weight_sql),
-            asyncio.to_thread(bq_cache.query, client, sleep_sql),
-        )
-    except Exception as exc:
-        LOGGER.error("_build_weekly_digest BQ error: %s", exc)
-        return "Your weekly summary 📊", "Check the app for this week's highlights."
-
-    _LBS_TO_KG = 1 / 2.20462
-    active_days = int(act_rows[0]["active_days"]) if act_rows else 0
-    total_hours = round(float(act_rows[0]["total_hours"]), 1) if act_rows else 0.0
-    avg_sleep = round(float(sleep_rows[0]["avg_sleep"]), 1) if sleep_rows and sleep_rows[0]["avg_sleep"] else None
-    weight_kg = round(float(weight_rows[0]["weight_lbs"]) * _LBS_TO_KG, 1) if weight_rows and weight_rows[0]["weight_lbs"] else None
-
-    parts = [f"{active_days} active day{'s' if active_days != 1 else ''}"]
-    if total_hours:
-        parts.append(f"{total_hours}h activity")
-    if avg_sleep:
-        parts.append(f"avg sleep {avg_sleep}h")
-    if weight_kg:
-        parts.append(f"weight {weight_kg} kg")
-
-    body = " · ".join(parts) if parts else "Check the app for this week's highlights."
-    return "Your weekly summary 📊", body
-
-
 async def _check_goal_achievements(email: str, subs: list, private_key: str, hour: int) -> int:
     """Announce new achievements and weekly goals, once each. Returns push count.
 
@@ -2400,11 +2366,63 @@ async def _check_plan_milestones(email: str, subs: list, private_key: str) -> in
     return sent
 
 
+def _ride_weather(today: str) -> str:
+    """The plan's weather note for today's ride, or nothing."""
+    try:
+        import plan_progress
+        p = profile_store.load()
+        s = plan_progress.suggest_next_session(p.get("equipment", ""), p.get("location") or {})
+        return s["adjusted_session"]["note"] if s.get("swapped") and s["session"]["date"] == today else ""
+    except Exception as exc:
+        LOGGER.warning("Weather note unavailable: %s", exc)
+        return ""
+
+
+async def _send_daily_reminders(email: str, subs: list, private_key: str, reminders: dict, now) -> int:
+    """Check-ins, training and the Sunday review. Each is worded from today's data, stays
+    quiet if there's nothing left to do, and goes out once however many copies of the
+    app are running."""
+    import asyncio
+    import reminders as rules
+    import review
+    import season_data
+    import season_store
+
+    due = [k for k in rules.BUILD if reminders.get(f"{k}_enabled") and rules.due(now, reminders.get(f"{k}_time"))]
+    messages: list = []
+    if due:
+        try:
+            day = await asyncio.to_thread(season_data.get_next, email)
+            messages = [(k, rules.BUILD[k](day, day["log"])) for k in due if k != "training_reminder"]
+            if "training_reminder" in due:
+                messages.append(("training_reminder", rules.training(day, day["log"], await asyncio.to_thread(_ride_weather, day["date"]))))
+        except Exception as exc:
+            LOGGER.warning("Reminder data unavailable, sending plain ones: %s", exc)
+            plain = {"morning_checkin": ("Morning check-in 🌅", "How are you feeling today?", "/checkin?t=morning"),
+                     "training_reminder": ("Time to move", "Open the app to see today's plan.", "/training"),
+                     "evening_checkin": ("Evening check-in 🌙", "How did today go?", "/checkin?t=evening")}
+            messages = [(k, plain[k]) for k in due]
+    if now.weekday() == 6 and reminders.get("weekly_digest_enabled") and rules.due(now, reminders.get("weekly_digest_time", "19:00")):
+        try:
+            messages.append(("weekly_digest", review.notification(await asyncio.to_thread(season_data.get_review))))
+        except Exception as exc:
+            LOGGER.warning("Weekly review unavailable: %s", exc)
+            messages.append(("weekly_digest", ("Your week in review 📊", "Open the app to see how it went.", "/review")))
+
+    sent = 0
+    for key, message in messages:
+        if message and await asyncio.to_thread(season_store.claim_once, f"{now.date()}:{email}:{key}"):
+            title, body, url = message
+            sent += _send_push_to_subs(subs, email, title, body, private_key, url=url)
+    return sent
+
+
 @app.post("/api/send-reminders")
 async def send_reminders():
-    """Called by Cloud Scheduler every 30 min. Sends due reminder notifications."""
-    import asyncio
+    """Called by Cloud Scheduler every 5 min. Sends due reminder notifications."""
     import push_store, vapid_store
+    import reminders as reminder_rules
+    import season_store
     from datetime import datetime
     try:
         from zoneinfo import ZoneInfo
@@ -2423,54 +2441,10 @@ async def send_reminders():
         if not subs:
             continue
 
-        if reminders.get("morning_checkin_enabled") and \
-                current_hhmm == reminders.get("morning_checkin_time", "07:30"):
-            total_sent += _send_push_to_subs(
-                subs, email,
-                "Morning check-in 🌅",
-                "How are you feeling today? Log your morning check-in.",
-                private_key,
-                url="/checkin?t=morning",
-            )
-
-        if reminders.get("training_reminder_enabled") and \
-                current_hhmm == reminders.get("training_reminder_time", "17:00"):
-            title, body = "Time to move", "Open your coaching dashboard to see today's plan."
-            try:
-                import plan_store
-                if plan_store.load().get("active"):
-                    import plan_progress
-                    suggestion = await asyncio.to_thread(
-                        plan_progress.suggest_next_session, p.get("equipment", ""), p.get("location") or {},
-                    )
-                    session = (suggestion.get("adjusted_session") or suggestion.get("session")) if suggestion.get("active") else None
-                    if session and session.get("session_type") != "rest":
-                        title = "Today's session"
-                        body = session["title"]
-                        if session.get("target_duration_min"):
-                            body += f" — about {session['target_duration_min']} min"
-            except Exception as exc:
-                LOGGER.warning("plan-aware training reminder failed, using generic text: %s", exc)
-            total_sent += _send_push_to_subs(subs, email, title, body, private_key, url="/training")
-
-        if reminders.get("evening_checkin_enabled") and \
-                current_hhmm == reminders.get("evening_checkin_time", "21:00"):
-            total_sent += _send_push_to_subs(
-                subs, email,
-                "Evening check-in 🌙",
-                "How did today go? Take a moment to log your day.",
-                private_key,
-                url="/checkin?t=evening",
-            )
-
-        is_sunday = now.weekday() == 6
-        if is_sunday and reminders.get("weekly_digest_enabled") and \
-                current_hhmm == reminders.get("weekly_digest_time", "19:00"):
-            title, body = await _build_weekly_digest(PROJECT_ID)
-            total_sent += _send_push_to_subs(subs, email, title, body, private_key, url="/health")
+        total_sent += await _send_daily_reminders(email, subs, private_key, reminders, now)
 
         if reminders.get("skin_check_enabled") and \
-                current_hhmm == reminders.get("skin_check_time", "10:00"):
+                reminder_rules.due(now, reminders.get("skin_check_time", "10:00")):
             import skin_bq
             try:
                 due = skin_bq.count_lesions_needing_check(
@@ -2479,7 +2453,7 @@ async def send_reminders():
             except Exception as exc:
                 LOGGER.warning("skin check reminder query failed: %s", exc)
                 due = 0
-            if due:
+            if due and season_store.claim_once(f"{now.date()}:{email}:skin"):
                 total_sent += _send_push_to_subs(
                     subs, email,
                     "Skin check 🔍",

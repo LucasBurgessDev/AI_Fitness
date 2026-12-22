@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Your week · Health Coach{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}
+<style>
+  .weeknav { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 1.1rem; }
+  .weeknav h1 { text-align: center; } .weeknav .sub { text-align: center; display: block; }
+  .weeknav button { width: 44px; height: 44px; border-radius: 10px; font-size: 1.2rem; padding: 0; } .weeknav button:disabled { opacity: 0.3; }
+  .one { border-color: var(--accent); } .one h2 { font-size: 0.86rem; color: var(--text-muted); font-weight: 500; margin-bottom: 0.25rem; }
+  .one strong { display: block; font-size: 1.4rem; letter-spacing: -0.02em; line-height: 1.25; text-wrap: balance; } .one p { margin-top: 0.4rem; }
+  .points { list-style: none; } .points li { padding: 0.55rem 0 0.55rem 1.5rem; position: relative; line-height: 1.45; font-size: 0.94rem; }
+  .points li::before { position: absolute; left: 0; content: '✓'; color: var(--green); font-weight: 700; } .points.low li::before { content: '–'; color: var(--amber); }
+  .nums { width: 100%; border-collapse: collapse; font-size: 0.9rem; } .nums th { text-align: right; font-weight: 500; font-size: 0.78rem; color: var(--text-muted); padding-bottom: 0.4rem; }
+  .nums th:first-child, .nums td:first-child { text-align: left; } .nums td { padding: 0.55rem 0; border-top: 1px solid var(--border); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .nums td:nth-child(2) { font-weight: 600; } .nums .good td:nth-child(2)::before { content: '● '; color: var(--green); font-size: 0.6rem; vertical-align: middle; } .nums .low td:nth-child(2)::before { content: '● '; color: var(--amber); font-size: 0.6rem; vertical-align: middle; }
+  .nums td:last-child { color: var(--text-muted); }
+</style>{% endblock %}
+{% block content %}<main class="page"><div id="root" class="sub">Looking back over your week…</div></main>{% endblock %}
+{% block page_script %}
+<script>
+  const list = (title, items, low) => items.length ? `<section class="card"><h2>${title}</h2><ul class="points${low ? ' low' : ''}">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></section>` : '';
+  async function load(week) {
+    const R = await api('/api/review' + (week ? '?week=' + week : '')), short = {day: 'numeric', month: 'short'};
+    $('root').className = '';
+    $('root').innerHTML = `<div class="weeknav"><button class="btn-quiet" id="older" aria-label="Week before" ${R.older ? '' : 'disabled'}>‹</button>
+        <div><h1>Your week</h1><span class="sub">${day(R.week, short)} to ${day(R.end, short)}${R.so_far ? ', so far' : ''}</span></div>
+        <button class="btn-quiet" id="newer" aria-label="Week after" ${R.newer ? '' : 'disabled'}>›</button></div>
+      <section class="card one"><h2>One change for ${R.newer ? 'the week after' : 'next week'}</h2><strong>${esc(R.change.title)}</strong><p class="sub">${esc(R.change.why)}</p></section>
+      ${list('What went well', R.good)}${list('What slipped', R.slipped, true)}
+      <section class="card"><h2>The change before that</h2><div class="row"><div>${esc(R.last_change.title)}<small>${esc(R.last_change.result)}</small></div><span>${R.last_change.met ? 'Done ✓' : 'Not yet'}</span></div></section>
+      <section class="card"><h2>The numbers</h2><table class="nums"><thead><tr><th></th><th>This week</th><th>Month before</th></tr></thead><tbody>${R.rows.map(r => `<tr class="${r.tone}"><td>${r.label}</td><td>${r.value}</td><td>${r.usual || '–'}</td></tr>`).join('')}</tbody></table></section>`;
+    $('older').onclick = () => go(R.older); $('newer').onclick = () => go(R.newer);
+    if (!week) {  // opened, so Goals can stop suggesting it
+      const d = new Date(), today = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      let s = null; try { s = JSON.parse(localStorage.getItem('cc-skipped')); } catch (_) {}
+      localStorage.setItem('cc-skipped', JSON.stringify({date: today, keys: [...new Set([...(s?.date === today ? s.keys : []), 'review'])]}));
+    }
+  }
+  const go = w => load(w).then(() => scrollTo(0, 0)).catch(fail);
+  load().catch(fail);
+</script>
+{% endblock %}

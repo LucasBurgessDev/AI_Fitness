@@ -63,14 +63,14 @@
       </section>
     </div>
 
-    <section class="card" data-sec="reminders" hidden><h2>Remind me</h2>
+    <section class="card" data-sec="reminders" hidden><h2>Remind me</h2><p class="sub">Each one stays quiet if you've already done it.</p>
         <label class="opt"><input type="checkbox" class="sw" name="morning_checkin_enabled" value="true" {% if r.get('morning_checkin_enabled') %}checked{% endif %}><span>Morning check-in</span>
           <span class="amount"><input type="time" name="morning_checkin_time" aria-label="Morning check-in time" step="1800" value="{{ r.get('morning_checkin_time', '07:30') }}"></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="training_reminder_enabled" value="true" {% if r.get('training_reminder_enabled') %}checked{% endif %}><span>Training<small>What's planned today</small></span>
           <span class="amount"><input type="time" name="training_reminder_time" aria-label="Training time" step="1800" value="{{ r.get('training_reminder_time', '17:00') }}"></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="evening_checkin_enabled" value="true" {% if r.get('evening_checkin_enabled') %}checked{% endif %}><span>Evening check-in</span>
           <span class="amount"><input type="time" name="evening_checkin_time" aria-label="Evening check-in time" step="1800" value="{{ r.get('evening_checkin_time', '21:00') }}"></span></label>
-        <label class="opt"><input type="checkbox" class="sw" name="weekly_digest_enabled" value="true" {% if r.get('weekly_digest_enabled') %}checked{% endif %}><span>Weekly summary<small>Sundays</small></span>
+        <label class="opt"><input type="checkbox" class="sw" name="weekly_digest_enabled" value="true" {% if r.get('weekly_digest_enabled') %}checked{% endif %}><span>Week in review<small>Sundays, with one change for next week</small></span>
           <span class="amount"><input type="time" name="weekly_digest_time" aria-label="Weekly summary time" step="1800" value="{{ r.get('weekly_digest_time', '19:00') }}"></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="skin_check_enabled" value="true" {% if r.get('skin_check_enabled') %}checked{% endif %}><span>Skin check<small>Only when a spot is due a new photo</small></span>
           <span class="amount"><input type="time" name="skin_check_time" aria-label="Skin check time" step="1800" value="{{ r.get('skin_check_time', '10:00') }}"></span></label>

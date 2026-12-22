@@ -86,7 +86,8 @@ def next_up(now: datetime, day: dict[str, Any], log: dict[str, Any], stats: list
                 "clear": {"title": "Get some sleep", "why": bedtime(t, morning_reminder, [])}}
 
     # ── Racing ──
-    raced = bool(du.stitch_race(acts))
+    needed = {"run" if k != "bike" else "ride" for k in du.race_legs(race)} if race and "run1_km" in race else {"run", "ride"}
+    raced = needed <= {du.sport(a["activity_type"]) for a in acts} or any(du.sport(a["activity_type"]) == "multisport" for a in acts)
     if race and race["days"] == 0 and not raced:
         add(100, "race", f"Race day: {race['name']}", "Eat what you've practised, start easier than feels right, and enjoy it.",
             "Open race plan", "/season", skip=False)
@@ -153,6 +154,8 @@ def next_up(now: datetime, day: dict[str, Any], log: dict[str, Any], stats: list
     if skin_due and 10 <= t < 20:
         add(35, "skin", "Take your skin photos", f"{skin_due} tracked spot{'s are' if skin_due != 1 else ' is'} due for a new photo.",
             "Open skin check", "/skin")
+    if (today.weekday() == 6 and t >= 17) or (today.weekday() == 0 and 5 <= t < 12):
+        add(62, "review", "See how your week went", "What went well, what slipped, and one thing to change next week.", "Open your review", "/review")
     if not race and 10 <= t < 21:
         add(10, "first-race", "Pick your first race", "A date gives the training something to count back from.", "Add a race", "/season")
 

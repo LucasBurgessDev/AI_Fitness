@@ -103,6 +103,26 @@ def update(mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     raise RuntimeError("unreachable")
 
 
+def claim_once(item: str) -> bool:
+    """True for exactly one caller. Dev and live both run the reminders against the same
+    phone, and the scheduler can fire twice inside one reminder's window."""
+    won = False
+
+    def mutate(data: dict[str, Any]) -> None:
+        nonlocal won
+        sent = data.setdefault("sent", [])
+        won = item not in sent
+        if won:
+            data["sent"] = (sent + [item])[-60:]
+
+    try:
+        update(mutate)
+    except Exception as exc:  # a doubled reminder beats a missing one
+        LOGGER.warning("Could not claim %s: %s", item, exc)
+        return True
+    return won
+
+
 def claim(key: str, items: list[dict[str, Any]], known: list[str]) -> list[dict[str, Any]]:
     """Return the items whose id nobody has claimed yet, and claim them. The very first
     call claims everything, `known` included, and returns nothing, so switching this on

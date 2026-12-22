@@ -40,16 +40,17 @@
         <details class="fold"><summary>Why ${n0(fuel.kcal)}?</summary><p class="sub" style="margin-top:0.4rem">${esc(fuel.label)}. ${esc(fuel.why)} That's ${n0(fuel.everyday_kcal)} for a normal day${fuel.session_kcal ? `, plus ${n0(fuel.session_kcal)} for training` : ''}${fuel.deficit_kcal ? `, minus ${n0(fuel.deficit_kcal)} to lose weight steadily` : ''}. Aim for about ${fuel.carbs_g} g of carbs.</p></details>`;
     } else if (r.eaten == null) top = `<p class="sub">${sel === TODAY ? 'Your target appears after five full days of watch data. You can still log below.' : `Nothing logged.${r.burned ? ` You burned ${n0(r.burned)} kcal.` : ''}`}</p>`;
     else {
-      const gap = r.burned == null || sel === TODAY ? null : r.burned - r.eaten;
-      top = `<div class="left num">${n0(r.eaten)}<small>kcal eaten</small></div><p class="sub">${gap == null ? '' : `You burned ${n0(r.burned)}, so that's ${n0(Math.abs(gap))} ${gap >= 0 ? 'under' : 'over'}. `}${r.protein != null ? `Protein ${n0(r.protein)} g. ` : ''}${r.sugar != null ? `Sugar ${n0(r.sugar)} g.` : ''}</p>`;
+      const gap = r.burned == null || r.part || sel === TODAY ? null : r.burned - r.eaten;
+      top = `<div class="left num">${n0(r.eaten)}<small>kcal eaten</small></div><p class="sub">${r.part && sel !== TODAY ? 'This looks part logged, so it\'s left out of your averages. ' : ''}${gap == null ? '' : `You burned ${n0(r.burned)}, so that's ${n0(Math.abs(gap))} ${gap >= 0 ? 'under' : 'over'}. `}${r.protein != null ? `Protein ${n0(r.protein)} g. ` : ''}${r.sugar != null ? `Sugar ${n0(r.sugar)} g.` : ''}</p>`;
     }
     return `<div class="daynav"><button id="prev" aria-label="Day before" ${sel <= OLDEST ? 'disabled' : ''}>‹</button><h2>${name(sel)}</h2><button id="next" aria-label="Day after" ${sel >= TODAY ? 'disabled' : ''}>›</button></div>${top}`;
   }
 
   function logHtml() {
-    const r = at(sel), has = r.eaten != null, add = adding && has, v = x => add || x == null ? '' : x;
+    const r = at(sel), has = r.eaten != null, add = adding && has && !r.mfp, v = x => add || x == null ? '' : x;
     const gaps = [1, 2, 3, 4, 5, 6].map(i => shift(TODAY, -i)).filter(d => at(d).eaten == null && d !== sel);
-    return `${has ? `<div class="seg" role="group" aria-label="How to log"><button data-add="" aria-pressed="${!add}">Day's total</button><button data-add="1" aria-pressed="${add}">Add a meal</button></div>` : `<h2>Log ${sel === TODAY ? 'today' : name(sel).toLowerCase() === 'yesterday' ? 'yesterday' : name(sel)}</h2>`}
+    return `${has && !r.mfp ? `<div class="seg" role="group" aria-label="How to log"><button data-add="" aria-pressed="${!add}">Day's total</button><button data-add="1" aria-pressed="${add}">Add a meal</button></div>` : `<h2>${has ? 'Change' : 'Log'} ${sel === TODAY ? 'today' : name(sel).toLowerCase() === 'yesterday' ? 'yesterday' : name(sel)}</h2>`}
+      ${r.mfp ? '<p class="sub" style="margin-bottom:0.8rem">This came from MyFitnessPal through Garmin and updates by itself. Only save here if it\'s wrong, as that replaces it.</p>' : ''}
       <form id="f" novalidate><div class="nums">
         <label class="field">Calories<input name="kcal" type="number" inputmode="numeric" min="0" max="15000" value="${v(r.eaten)}"></label>
         <label class="field">Protein (g)<input name="protein" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${v(r.protein)}"></label>
@@ -60,7 +61,7 @@
 
   // Today is left out of every comparison: the day isn't over, so "burned" is too low.
   function weekText() {
-    const got = [1, 2, 3, 4, 5, 6, 7].map(i => at(shift(TODAY, -i))).filter(r => r.eaten != null && r.burned != null);
+    const got = [1, 2, 3, 4, 5, 6, 7].map(i => at(shift(TODAY, -i))).filter(r => r.eaten != null && r.burned != null && !r.part);
     if (got.length < 3) return `${got.length || 'No'} full day${got.length === 1 ? '' : 's'} logged. Three are enough to show a pattern.`;
     const gap = got.reduce((s, r) => s + r.burned - r.eaten, 0) / got.length;
     return `Over ${got.length} logged days you averaged ${n0(Math.abs(gap))} kcal a day ${gap >= 0 ? 'under' : 'over'} what you burned.${gap < -100 ? " A lighter day or two brings that back." : ''}`;
@@ -72,8 +73,8 @@
     $('root').innerHTML = `<section class="card" id="day">${dayHtml()}</section><section class="card" id="log">${logHtml()}</section>
       <section class="card"><h2>Last 7 days</h2><p class="sub">${weekText()}</p><div class="plot"><canvas id="c-week" role="img" aria-label="Calories eaten and burned, last 7 days"></canvas></div></section>
       <section class="card"><h2>By week</h2><p class="sub">Daily average on the days you logged.</p><div class="plot"><canvas id="c-long" role="img" aria-label="Average daily calories eaten and burned by week"></canvas></div></section>
-      ${days.length ? `<section class="card"><h2>Logged days</h2>${days.map(d => { const r = log[d], g = r.burned == null || d === TODAY ? null : r.burned - r.eaten;
-        return `<button class="dayrow" data-day="${d}"><span>${day(d, {weekday: 'short', day: 'numeric', month: 'short'})}</span><span class="num">${n0(r.eaten)}</span><span>${g == null ? '' : `${n0(Math.abs(g))} ${g >= 0 ? 'under' : 'over'}`}</span></button>`; }).join('')}</section>` : ''}`;
+      ${days.length ? `<section class="card"><h2>Logged days</h2>${days.map(d => { const r = log[d], g = r.burned == null || r.part || d === TODAY ? null : r.burned - r.eaten;
+        return `<button class="dayrow" data-day="${d}"><span>${day(d, {weekday: 'short', day: 'numeric', month: 'short'})}</span><span class="num">${n0(r.eaten)}</span><span>${r.part && d !== TODAY ? 'part logged' : g == null ? '' : `${n0(Math.abs(g))} ${g >= 0 ? 'under' : 'over'}`}</span></button>`; }).join('')}</section>` : ''}`;
     wire(); plots();
   }
   const pick = (d, focus) => { sel = d; adding = false; note = ''; top_(); if (focus) { $('day').scrollIntoView({block: 'start', behavior: 'smooth'}); $('f').kcal.focus({preventScroll: true}); } };
@@ -88,14 +89,14 @@
 
   async function save(e) {
     e.preventDefault();
-    const f = $('f'), read = k => f[k].value.trim() === '' ? null : +f[k].value, kcal = read('kcal'), protein = read('protein'), sugar = read('sugar'), add = adding && at(sel).eaten != null, when = sel;
+    const f = $('f'), read = k => f[k].value.trim() === '' ? null : +f[k].value, kcal = read('kcal'), protein = read('protein'), sugar = read('sugar'), add = adding && at(sel).eaten != null && !at(sel).mfp, when = sel;
     const bad = kcal == null ? 'Enter the calories first.' : ![...f.querySelectorAll('input')].every(i => i.checkValidity()) || !Number.isInteger(kcal) ? 'Check those numbers and try again.' : '';
     if (bad) { $('msg').textContent = bad; f.kcal.focus(); return; }
     $('save').disabled = true; $('msg').textContent = 'Saving…';
     try {
       await post('/api/calories/entry', {date: when, calories_eaten: kcal, protein_g: protein, sugar_g: sugar, add});
       const r = log[when] = {...at(when)}, sum = (a, b) => add ? (a == null && b == null ? null : (a || 0) + (b || 0)) : b;
-      r.eaten = sum(r.eaten, kcal); r.protein = sum(r.protein, protein); r.sugar = sum(r.sugar, sugar);
+      r.mfp = r.part = false; r.eaten = sum(r.eaten, kcal); r.protein = sum(r.protein, protein); r.sugar = sum(r.sugar, sugar);
       if (when === sel) { adding = false; note = 'Saved'; }
       document.activeElement?.blur(); draw();
     } catch (err) { if ($('msg')) { $('msg').textContent = err.message; $('save').disabled = false; } }
@@ -110,7 +111,7 @@
     const last = [7, 6, 5, 4, 3, 2, 1].map(i => shift(TODAY, -i));
     make('c-week', last.map(d => day(d, {weekday: 'short'})), last.map(d => at(d).eaten), last.map(d => at(d).burned));
     const weeks = {};
-    for (const d of Object.keys(log).sort()) { const r = log[d]; if (r.eaten == null || r.burned == null || d === TODAY) continue; const k = shift(d, -((new Date(d + 'T12:00').getDay() + 6) % 7)); (weeks[k] ||= []).push(r); }
+    for (const d of Object.keys(log).sort()) { const r = log[d]; if (r.eaten == null || r.burned == null || r.part || d === TODAY) continue; const k = shift(d, -((new Date(d + 'T12:00').getDay() + 6) % 7)); (weeks[k] ||= []).push(r); }
     const ks = Object.keys(weeks).sort(), avg = (k, f) => Math.round(weeks[k].reduce((s, r) => s + r[f], 0) / weeks[k].length);
     make('c-long', ks.map(k => day(k, {day: 'numeric', month: 'short'})), ks.map(k => avg(k, 'eaten')), ks.map(k => avg(k, 'burned')));
   }
@@ -118,7 +119,7 @@
 
   // The target is a bonus: without it the log still works.
   Promise.all([api('/api/calories?days=91'), api('/api/today').catch(() => null)]).then(([c, t]) => {
-    c.dates.forEach((d, i) => { log[d] = {burned: c.calories_burned[i], eaten: c.calories_eaten[i], sugar: c.sugar_g[i], protein: c.protein_g[i]}; });
+    c.dates.forEach((d, i) => { log[d] = {burned: c.calories_burned[i], eaten: c.calories_eaten[i], sugar: c.sugar_g[i], protein: c.protein_g[i], mfp: c.from_garmin[i], part: c.part_logged[i]}; });
     fuel = t?.fuel || null; draw();
     if (new URLSearchParams(location.search).get('day') === 'yesterday') pick(shift(TODAY, -1), true);
   }).catch(fail);
