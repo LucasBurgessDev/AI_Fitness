@@ -346,7 +346,7 @@
     <div class="hdr-right">
       <span class="hdr-email">{{ email | default('') }}</span>
       <button class="hdr-btn" id="theme-toggle" onclick="toggleTheme()" title="Light or dark" aria-label="Light or dark">🌙</button>
-      <a class="hdr-btn" href="/chat" title="Coach" aria-label="Coach">{{ icon('coach') }}</a>
+      <a class="hdr-btn" href="/chat?from={{ path }}" title="Coach" aria-label="Coach">{{ icon('coach') }}</a>
       <a class="hdr-btn" href="/settings" title="Settings" aria-label="Settings">{{ icon('settings') }}</a>
     </div>
   </header>
