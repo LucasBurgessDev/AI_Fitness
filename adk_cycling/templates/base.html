@@ -321,7 +321,7 @@
 {% set tabs = [
   ('/goals', 'goals', 'Goals', ['/goals', '/achievements', '/review']),
   ('/checkin', 'checkin', 'Check-in', ['/checkin']),
-  ('/training', 'training', 'Training', ['/training', '/season', '/running', '/cycling', '/strength']),
+  ('/training', 'training', 'Training', ['/training', '/season', '/race', '/running', '/cycling', '/strength']),
   ('/calories', 'food', 'Food', ['/calories']),
   ('/health', 'health', 'Health', ['/health', '/mind', '/skin']),
 ] %}
@@ -354,7 +354,7 @@
   {% if ns.tab == '/training' %}
   <nav class="subnav" aria-label="Training">
     <a href="/training" class="{{ 'active' if path == '/training' else '' }}">This week</a>
-    <a href="/season" class="{{ 'active' if path == '/season' else '' }}">Races</a>
+    <a href="/season" class="{{ 'active' if path in ('/season', '/race') else '' }}">Races</a>
     <a href="/training/progress" class="{{ 'active' if path in progress else '' }}">Progress</a>
   </nav>
   {% if path in progress %}

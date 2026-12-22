@@ -214,6 +214,7 @@
   #confetti-canvas {
     position: fixed; inset: 0; z-index: 400; pointer-events: none;
   }
+  #now-strip .rag-green { color: var(--green); } #now-strip .rag-amber { color: var(--amber); } #now-strip .rag-red { color: var(--watts); }
 </style>
 {% endblock %}
 
@@ -747,12 +748,13 @@
     renderNext(d);
     const cells = [
       ['/calories', 'Eat today', d.fuel ? d.fuel.kcal.toLocaleString() + ' kcal' : 'Waiting for watch data'],
-      ['/season', n ? n.name : 'Next race', n ? (n.days ? `${n.days} day${n.days === 1 ? '' : 's'} to go` : 'Race day') : 'Add your first'],
+      [n ? '/race?id=' + encodeURIComponent(n.id) : '/season', n ? n.name : 'Next race', n ? (n.days ? `${n.days} day${n.days === 1 ? '' : 's'} to go` : 'Race day') : 'Add your first'],
     ];
     const strip = document.getElementById('now-strip');
     strip.replaceChildren(...cells.map(([href, label, value]) => {
       const a = document.createElement('a'), s = document.createElement('span'), b = document.createElement('b');
       a.href = href; s.textContent = label; b.textContent = value; a.append(s, b);
+      if (href.startsWith('/race') && n.rating) { const r = document.createElement('span'); r.className = 'rag-' + n.rating.rag; r.textContent = '● ' + n.rating.label; a.append(r); }
       return a;
     }));
     strip.hidden = false;

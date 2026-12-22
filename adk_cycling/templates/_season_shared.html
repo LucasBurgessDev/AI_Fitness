@@ -26,12 +26,22 @@
   .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; margin-top: 0.45rem; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .bar i.full { background: var(--green); }
+  .rag { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0.22rem 0.7rem; font-size: 0.8rem; font-weight: 600; color: var(--rag); border: 1px solid var(--rag); white-space: nowrap; }
+  .rag::before, .ragdot { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--rag); flex: none; }
+  .rag-green { --rag: var(--green); } .rag-amber { --rag: var(--amber); } .rag-red { --rag: var(--watts); } .rag-grey { --rag: var(--text-muted); }
   .link { color: var(--accent); }
   .verdict { border-left: 5px solid var(--v); } .card.verdict h2 { color: var(--v); font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 0; }
   .v-go { --v: var(--green); } .v-ease, .v-swap { --v: var(--amber); } .v-rest { --v: var(--watts); } .v-unknown { --v: var(--text-muted); }
   .signals { display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; margin-top: 0.9rem; font-size: 0.83rem; } .signals span { color: var(--text-muted); }
   .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; margin: 0.2rem 0 0.8rem; }
   .trio b { display: block; font-size: 1.2rem; white-space: nowrap; } .trio span { font-size: 0.8rem; color: var(--text-muted); }
+  .race-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+  .race-head h2 { margin-bottom: 0.15rem; font-size: 1.1rem; }
+  .big { font-size: 1.6rem; font-weight: 700; line-height: 1.1; text-align: right; } .big small { display: block; font: 400 0.76rem 'Inter', sans-serif; color: var(--text-muted); }
+  .legs { display: flex; gap: 2px; margin: 1rem 0 0.8rem; }
+  .legs div { min-width: 5px; } .legs i { display: block; height: 12px; border-radius: 3px; background: var(--leg); }
+  .legs span { display: block; font-size: 0.76rem; color: var(--text-muted); margin-top: 0.3rem; white-space: nowrap; } .legs b { display: block; color: var(--text); font-size: 0.88rem; }
+  .s-t { --leg: var(--text-muted); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <script>
@@ -54,6 +64,11 @@
     const done = D.sessions.length ? [] : D.done.map(s => `<div class="row s-${s.sport}"><div><span class="dot"></span>${esc(s.title)} ✓</div><span class="num">${s.km ? s.km + ' km' : s.minutes + ' min'}</span></div>`);
     return [...plan, ...done, ...extra].join('') || '<p class="sub">Nothing planned. Rest counts as training.</p>';
   };
+  const RAGWORD = {green: 'Good', amber: 'Needs work', red: 'At risk', grey: 'Unknown'};
+  const ragRow = p => `<div class="row rag-${p.rag}" style="justify-content:flex-start"><span class="ragdot" role="img" aria-label="${RAGWORD[p.rag]}"></span><div>${esc(p.name)}<small>${esc(p.text)}</small></div></div>`;
+  const legText = r => r.legs.map(k => `${r[k + '_km']} km ${k === 'bike' ? 'bike' : 'run'}`).join(', ');
+  const LEG = [['run1_s', 'Run', 'run'], ['t1_s', 'T1', 't'], ['bike_s', 'Bike', 'ride'], ['t2_s', 'T2', 't'], ['run2_s', 'Run', 'run']];
+  const legsHtml = e => `<div class="legs">${LEG.filter(([k]) => e[k]).map(([k, l, c]) => `<div class="s-${c}" style="flex:${e[k]} 1 0"><i title="${l} ${clock(e[k])}"></i>${c === 't' ? '' : `<span>${l}<b class="num">${clock(e[k])}</b></span>`}</div>`).join('')}</div>`;
   const verdictCard = r => `<section class="card verdict v-${r.verdict}"><h2>${esc(r.headline)}</h2><p style="margin-top:0.35rem;line-height:1.5">${esc(r.advice)}</p>
     <div class="signals">${r.signals.map(s => `<div><span>${esc(s.name)}</span> ${esc(s.value)}</div>`).join('')}</div>
     ${r.synced_today ? '' : `<p class="sub" style="margin-top:0.7rem">No watch data for today yet, so last night isn't counted.</p>`}</section>`;

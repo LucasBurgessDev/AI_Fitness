@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 import duathlon as du
+import race_ready
 import season_store
 
 LOGGER = logging.getLogger(__name__)
@@ -141,6 +142,10 @@ def get_today() -> dict[str, Any]:
     phase = du.phase_for(today, races, window)
     ready = du.readiness(stats, log.get(iso), log, today)
     week = du.fill_week(today, phase, plan.get("sessions") or [], acts, races, ready["can_run"])
+    long = race_ready.this_week(acts, races, today)
+    taken = {s["date"] for s in plan.get("sessions") or [] if s["session_type"] != "rest" and s.get("status") == "pending"}
+    if phase != "recover":
+        week["suggestions"] = race_ready.stretch(week["suggestions"], long, today, taken | {r["date"] for r in races})
 
     planned = [s for s in plan.get("sessions") or [] if s["date"] == iso and s["session_type"] != "rest"]
     extras = [s for s in week["suggestions"] if s["date"] == iso]
@@ -172,7 +177,8 @@ def get_today() -> dict[str, Any]:
         "weight": weight,
         "basics": du.health_basics(stats, acts, _optional_rows("food", "protein_g"),
                                    _optional_rows("evening_checkin", "alcohol_drinks"), kg, today),
-        "next_race": {**race, "days": (date.fromisoformat(race["date"]) - today).days} if race else None,
+        "next_race": {**race, "days": (date.fromisoformat(race["date"]) - today).days,
+                      "rating": race_ready.rate(race, races, acts, stats, log, today)} if race else None,
         "season_opens_in": max((window[0] - today).days, 0),
         "body": log.get(iso),
         "body_areas": du.BODY_AREAS,
@@ -226,7 +232,8 @@ def get_next(email: str) -> dict[str, Any]:
 
 def get_season() -> dict[str, Any]:
     today = today_local()
-    races = sorted(season_store.load()["races"], key=lambda r: r["date"])
+    season = season_store.load()
+    races = sorted(season["races"], key=lambda r: r["date"])
     acts, stats = load_activities(84), load_stats()
     window = du.season_window(today)
     run_ref = du.run_reference(stats, [a for a in acts if du.sport(a["activity_type"]) == "run"])
@@ -239,7 +246,9 @@ def get_season() -> dict[str, Any]:
         item = {**r, "days": (rd - today).days, "legs": du.race_legs(r)}
         if rd >= today:
             item["estimate"] = du.estimate(r, run_ref, bike_ref)
-            item["gates"] = du.race_gates(r, acts, today)
+            item["rating"] = race_ready.rate(r, races, acts, stats, season["body_log"], today)
+            item["bricks"] = sum(1 for b in du.find_bricks(acts) if (today - du._d(b["date"])).days <= 56)
+            item["plan"] = race_ready.day_plan(r, item["estimate"], _weight_kg(stats))
         if rd <= today:
             item["result"] = du.stitch_race([a for a in acts if str(a["date"])[:10] == r["date"]], item["legs"]) or r.get("result")
         out.append(item)
@@ -247,6 +256,7 @@ def get_season() -> dict[str, Any]:
         "today": today.isoformat(), "window": [d.isoformat() for d in window],
         "phase": {"key": phase, **du.PHASES[phase]},
         "timeline": du.timeline(today, races, window),
+        "long": race_ready.this_week(acts, races, today), "build_up": race_ready.build_up(acts, races, today),
         "races": out, "bricks": du.find_bricks(acts)[::-1][:8],
         "missing": [n for n, ref in (("a recent run of 3 km or more", run_ref),
                                      ("an outdoor ride of 15 km or more", bike_ref)) if not ref],

@@ -590,6 +590,11 @@ async def api_mind(request: Request):
     return await _season_json("get_mind")
 
 
+@app.get("/race", response_class=HTMLResponse)
+async def race_page(request: Request):
+    return _season_page(request, "race.html")
+
+
 @app.get("/review", response_class=HTMLResponse)
 async def review_page(request: Request):
     return _season_page(request, "review.html")
@@ -657,7 +662,7 @@ async def api_body_check(request: Request):
 
 
 def _clean_race(body: dict) -> dict:
-    from datetime import date
+    from datetime import date, time
     try:
         race = {
             "id": str(body.get("id") or uuid4()),
@@ -667,6 +672,7 @@ def _clean_race(body: dict) -> dict:
             "location": str(body.get("location") or "").strip()[:120],
             "notes": str(body.get("notes") or "").strip()[:1000],
             **{k: float(body[k]) for k in ("run1_km", "bike_km", "run2_km")},
+            "start": time.fromisoformat(str(body["start"])).strftime("%H:%M") if body.get("start") else "",
         }
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="A race needs a name, a date and three distances.")

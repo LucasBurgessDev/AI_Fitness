@@ -54,7 +54,21 @@ def _read_live() -> tuple[dict[str, Any], int]:
         return copy.deepcopy(DEFAULTS), 0
 
 
+def _in_order(race: dict) -> dict:
+    """An event with a bike and one run is ridden first. If the run was typed into the
+    first box, move it, so the plan, estimate and result don't have it back to front."""
+    if race.get("bike_km", 0) > 0.2 and race.get("run1_km", 0) > 0.2 and race.get("run2_km", 0) <= 0.2:
+        return {**race, "run1_km": 0.0, "run2_km": race["run1_km"]}
+    return race
+
+
 def load() -> dict[str, Any]:
+    """Current season data, with every race's legs in the order they're raced."""
+    data = _load()
+    return {**data, "races": [_in_order(r) for r in data["races"]]}
+
+
+def _load() -> dict[str, Any]:
     """Current season data. Falls back to the last good copy if GCS is down."""
     global _cache, _cache_ts
     if _cache is not None and time.monotonic() - _cache_ts < _CACHE_TTL_S:
