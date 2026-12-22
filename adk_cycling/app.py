@@ -388,6 +388,7 @@ async def settings_post(request: Request):
         kpis[k] = {"target": target, "enabled": enabled}
 
     new_profile = {
+        **current_profile,  # keep anything this form doesn't show
         "ftp": float(form.get("ftp", 191)),
         "weight_kg": float(form.get("weight_kg", 90)),
         "height_cm": int(float(form.get("height_cm", 178))),
@@ -581,6 +582,17 @@ async def api_strength(request: Request):
 async def api_mind(request: Request):
     _require_session(request)
     return await _season_json("get_mind")
+
+
+@app.get("/achievements", response_class=HTMLResponse)
+async def achievements_page(request: Request):
+    return _season_page(request, "achievements.html")
+
+
+@app.get("/api/achievements")
+async def api_achievements(request: Request):
+    _require_session(request)
+    return await _season_json("get_achievements")
 
 
 async def _season_update(mutate) -> None:
@@ -1554,108 +1566,6 @@ class _GoalsDataError(Exception):
     pass
 
 
-def _load_achievement_badges(
-    client, email: str, achievement_state: dict, streaks: dict, limit: int = 10,
-) -> list[dict]:
-    """Badge shelf data for /goals.
-
-    Streak badges are exactly one-per-type (one of `achievements.STREAK_META`)
-    showing the largest streak ever reached and the date it was set — the
-    higher of two sources:
-      - `achievement_state.streak_bests` (profile.json): the persisted ledger
-        achievements.evaluate() overwrites in place on every new PB, so a record
-        beyond the trailing window (or set before this deploy) is remembered.
-      - `streaks[key]["best"]`/`["best_date"]` (this same request's live
-        60-day-window streak computation): always has a real, data-derived date
-        for whatever the current-best-in-window is, so a type that hasn't yet
-        had a *newly detected* PB since this feature shipped still shows a badge
-        immediately instead of waiting for the next 30-min poll to notice one.
-    Whichever source has the larger value wins; on a tie, the badge shows the
-    *earlier* of the two dates — the badge is "when you first reached this
-    streak length", not whichever source happened to be checked most recently.
-    A type is only skipped if neither source has both a value and a date to
-    show — no dates are ever fabricated. STREAK_META has exactly one entry per
-    streak type and this loop appends at most once per key, so the result is
-    guaranteed to contain at most one badge per streak type.
-
-    Weekly-goal/target hits are different in kind (each week's hit is its own
-    moment, not a running record to overwrite) so those still come from the
-    append-only `coaching_log` history (session_id='system-achievements'); ad-hoc
-    LLM chat milestones lack structured `context` JSON and are left for the
-    coaching log's own free-text view instead.
-    """
-    import json as _json
-
-    import achievements
-
-    streak_badges = []
-    for key, meta in achievements.STREAK_META.items():
-        persisted = (achievement_state.get("streak_bests") or {}).get(key)
-        persisted_value = persisted.get("value") if isinstance(persisted, dict) else persisted
-        persisted_date = persisted.get("date") if isinstance(persisted, dict) else None
-        persisted_value = persisted_value or 0
-
-        live = streaks.get(key) or {}
-        live_value = live.get("best") or 0
-        live_date = live.get("best_date")
-
-        if live_value > persisted_value:
-            value, badge_date = live_value, live_date
-        elif persisted_value > live_value:
-            value, badge_date = persisted_value, persisted_date
-        elif live_value > 0:  # tied and non-zero — badge is the earliest reach of this length
-            dates = [d for d in (live_date, persisted_date) if d]
-            value, badge_date = live_value, (min(dates) if dates else None)
-        else:
-            continue  # both zero — nothing to show
-
-        if not value or not badge_date:
-            continue
-        streak_badges.append({
-            "id": f"streak:{key}:{value}",
-            "date": badge_date,
-            "icon": meta["icon"],
-            "label": meta["label"],
-            "value": value,
-            "unit": "days",
-        })
-
-    from google.cloud import bigquery
-
-    sql = f"""
-        SELECT id, date, content, context
-        FROM `{PROJECT_ID}.garmin.coaching_log`
-        WHERE email = @email AND category = 'milestone' AND session_id = 'system-achievements'
-        ORDER BY timestamp DESC
-        LIMIT {limit}
-    """
-    job_config = bigquery.QueryJobConfig(query_parameters=[
-        bigquery.ScalarQueryParameter("email", "STRING", email),
-    ])
-    kpi_badges = []
-    try:
-        rows = list(client.query(sql, job_config=job_config).result())
-        for r in rows:
-            try:
-                ctx = _json.loads(r["context"]) if r["context"] else {}
-            except Exception:
-                ctx = {}
-            if ctx.get("type") != "kpi":
-                continue  # streak badges come from the persistent source above only
-            kpi_badges.append({
-                "id": r["id"],
-                "date": str(r["date"]),
-                "icon": ctx.get("icon", "🏅"),
-                "label": ctx.get("label", r["content"]),
-                "value": ctx.get("value"),
-                "unit": ctx.get("unit", ""),
-            })
-    except Exception as exc:
-        LOGGER.warning("achievements query failed: %s", exc)
-
-    return sorted(streak_badges + kpi_badges, key=lambda a: a["date"], reverse=True)
-
-
 async def _compute_goals_data(email: str) -> dict:
     from google.cloud import bigquery
     from datetime import date, timedelta
@@ -1737,20 +1647,18 @@ async def _compute_goals_data(email: str) -> dict:
     LIMIT 1
     """
 
+    # Only finished days that have both numbers. Counting burn on days without food
+    # logged would make a gap in logging look like a deficit.
     cal_week_sql = f"""
-    SELECT
-      (SELECT COALESCE(SUM(cals_total), 0)
-       FROM (
-         SELECT cals_total
-         FROM `{PROJECT_ID}.garmin.garmin_stats`
-         WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_TRUNC(CURRENT_DATE(), WEEK(MONDAY)))
-         QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
-       )
-      ) AS total_burned,
-      (SELECT COALESCE(SUM(calories_eaten), 0)
-       FROM `{PROJECT_ID}.garmin.calorie_entries`
-       WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_TRUNC(CURRENT_DATE(), WEEK(MONDAY)))
-      ) AS total_eaten
+    WITH burned AS (
+      SELECT date, cals_total FROM `{PROJECT_ID}.garmin.garmin_stats`
+      WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_TRUNC(CURRENT_DATE('Europe/London'), WEEK(MONDAY)))
+        AND date < FORMAT_DATE('%Y-%m-%d', CURRENT_DATE('Europe/London'))
+      QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
+    )
+    SELECT COUNT(*) AS days, SUM(b.cals_total) AS total_burned, SUM(e.calories_eaten) AS total_eaten
+    FROM burned b JOIN `{PROJECT_ID}.garmin.calorie_entries` e USING (date)
+    WHERE b.cals_total IS NOT NULL AND e.calories_eaten IS NOT NULL
     """
 
     this_week_sql = f"""
@@ -1778,35 +1686,12 @@ async def _compute_goals_data(email: str) -> dict:
     )
     """
 
-    streak_activity_sql = f"""
-    SELECT DISTINCT date FROM `{PROJECT_ID}.garmin.garmin_activities`
-    WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL 60 DAY))
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC) = 1
-    """
-
-    streak_stats_sql = f"""
-    SELECT date, sleep_total_hr, steps, step_goal
-    FROM `{PROJECT_ID}.garmin.garmin_stats`
-    WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL 60 DAY))
-    QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
-    ORDER BY date DESC
-    """
-
-    streak_checkin_sql = f"""
-    SELECT date FROM `{PROJECT_ID}.garmin.morning_checkin`
-    WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL 60 DAY))
-    UNION DISTINCT
-    SELECT date FROM `{PROJECT_ID}.garmin.evening_checkin`
-    WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL 60 DAY))
-    """
-
     try:
         import asyncio
         import bq_cache
         (
             actuals_rows, prev_week_rows, history_rows,
             weight_rows, cal_week_rows, week_act_rows,
-            streak_act_rows, streak_stats_rows, streak_ci_rows,
             weekly_steps_rows,
         ) = await asyncio.gather(
             asyncio.to_thread(bq_cache.query, client, actuals_sql),
@@ -1815,9 +1700,6 @@ async def _compute_goals_data(email: str) -> dict:
             asyncio.to_thread(bq_cache.query, client, weight_sql),
             asyncio.to_thread(bq_cache.query, client, cal_week_sql),
             asyncio.to_thread(bq_cache.query, client, this_week_sql),
-            asyncio.to_thread(bq_cache.query, client, streak_activity_sql),
-            asyncio.to_thread(bq_cache.query, client, streak_stats_sql),
-            asyncio.to_thread(bq_cache.query, client, streak_checkin_sql),
             asyncio.to_thread(bq_cache.query, client, weekly_steps_sql),
         )
     except Exception as exc:
@@ -1868,17 +1750,11 @@ async def _compute_goals_data(email: str) -> dict:
             "date": str(r["date"]),
         }
 
-    calories_week = None
-    if cal_week_rows:
+    calories_week = {"days": 0, "net_per_day": None}
+    if cal_week_rows and cal_week_rows[0]["days"]:
         r = cal_week_rows[0]
-        total_burned = int(r["total_burned"]) if r["total_burned"] else 0
-        total_eaten = int(r["total_eaten"]) if r["total_eaten"] else 0
-        calories_week = {
-            "total_burned": total_burned,
-            "total_eaten": total_eaten,
-            "net": total_burned - total_eaten if total_burned and total_eaten else None,
-        }
-
+        calories_week = {"days": int(r["days"]),
+                         "net_per_day": round((r["total_burned"] - r["total_eaten"]) / r["days"])}
 
     def _parse_history_row(r):
         cycling_km = float(r["cycling_km"])
@@ -1911,58 +1787,6 @@ async def _compute_goals_data(email: str) -> dict:
         for r in week_act_rows
     ]
 
-    def _compute_streak_ordered(dates_set: set, n_days: int = 60) -> dict:
-        current = 0
-        best = 0
-        best_end_offset = None  # days-ago of the most recent day of the best run
-        run = 0
-        run_end_offset = None
-        in_current = True
-        for i in range(n_days):
-            d = (today_date - timedelta(days=i)).isoformat()
-            if d in dates_set:
-                if run == 0:
-                    run_end_offset = i  # first (most-recent) day of this run
-                run += 1
-                # >= (not >) so that when two runs in the window tie for best
-                # length, the later-processed one — which, since we walk from
-                # today backwards, is chronologically the EARLIER run — wins.
-                # Badges show when a streak length was first reached.
-                if run >= best:
-                    best = run
-                    best_end_offset = run_end_offset
-                if in_current:
-                    current = run
-            else:
-                in_current = False
-                run = 0
-        best_date = (
-            (today_date - timedelta(days=best_end_offset)).isoformat()
-            if best_end_offset is not None else None
-        )
-        return {"current": current, "best": best, "best_date": best_date}
-
-    activity_dates = {str(r["date"]) for r in streak_act_rows}
-    checkin_dates = {str(r["date"]) for r in streak_ci_rows}
-
-    sleep_goal_dates = set()
-    step_goal_dates = set()
-    for r in streak_stats_rows:
-        d = str(r["date"])
-        if r["sleep_total_hr"] is not None and float(r["sleep_total_hr"]) >= 7.0:
-            sleep_goal_dates.add(d)
-        if r["steps"] is not None and r["step_goal"] is not None and int(r["steps"]) >= int(r["step_goal"]):
-            step_goal_dates.add(d)
-
-    streaks = {
-        "active_days": _compute_streak_ordered(activity_dates),
-        "sleep_goal": _compute_streak_ordered(sleep_goal_dates),
-        "step_goal": _compute_streak_ordered(step_goal_dates),
-        "checkin": _compute_streak_ordered(checkin_dates),
-    }
-
-    achievements = _load_achievement_badges(client, email, p.get("achievement_state") or {}, streaks)
-
     return {
         "kpis": kpis,
         "actuals": actuals,
@@ -1973,8 +1797,6 @@ async def _compute_goals_data(email: str) -> dict:
         "this_week_activities": this_week_activities,
         "week_start": week_start_date.isoformat(),
         "week_end": week_end_date.isoformat(),
-        "streaks": streaks,
-        "achievements": achievements,
     }
 
 
@@ -2491,55 +2313,51 @@ async def _build_weekly_digest(project_id: str) -> tuple[str, str]:
     return "Your weekly summary 📊", body
 
 
-async def _check_goal_achievements(email: str, subs: list, private_key: str) -> int:
-    """Detect newly-crossed weekly-KPI/streak thresholds and celebrate them.
+async def _check_goal_achievements(email: str, subs: list, private_key: str, hour: int) -> int:
+    """Announce new achievements and weekly goals, once each. Returns push count.
 
-    Runs on every send-reminders poll (every 30 min) but is self-deduping via
-    `achievement_state` in profile.json — each threshold only fires once per
-    week (KPIs) or once per new personal best (streaks). Returns push count.
+    What's been announced lives in the season store. Live and dev both poll every five
+    minutes against the same store, so an id is claimed there before anything is sent.
     """
+    import asyncio
     import json as _json
-    from datetime import date
 
     import achievements
     import coaching_log
+    import season_data
+    import season_store
 
     try:
-        data = await _compute_goals_data(email)
-    except _GoalsDataError as exc:
-        LOGGER.warning("achievement check skipped, goals data unavailable: %s", exc)
+        goals, medals = await asyncio.gather(
+            _compute_goals_data(email), asyncio.to_thread(season_data.get_achievements))
+    except Exception as exc:
+        LOGGER.warning("achievement check skipped, data unavailable: %s", exc)
         return 0
 
-    profile = profile_store.load()
-    new_achievements, updated_state = achievements.evaluate(
-        kpis=data["kpis"],
-        actuals=data["actuals"],
-        weight_latest=data["weight_latest"],
-        streaks=data["streaks"],
-        week_start=data["week_start"],
-        today_iso=date.today().isoformat(),
-        state=profile.get("achievement_state"),
-    )
-    profile_store.save({**profile, "achievement_state": updated_state})
-
-    sent = 0
-    for ach in new_achievements:
-        if ach["type"] == "streak":
-            body = f"{ach['value']} days and counting — your best {ach['label'].lower()} yet."
-        elif ach.get("is_target"):
-            body = f"{ach['value']}{ach['unit']} — right at your target."
-        else:
-            body = f"{ach['value']} / {ach['target_or_best']} {ach['unit']} — goal hit for this week."
+    daytime = 8 <= hour < 22
+    found = [{"id": h["id"], "text": h["label"], "context": {"type": "kpi", **h}}
+             for h in achievements.weekly_hits(goals["kpis"], goals["actuals"], goals["week_start"])]
+    # Medals keep until morning. A weekly goal can't: the week may be over by then.
+    if daytime:
+        found += [{"id": m["id"], "text": achievements.medal_text(m), "context": {"type": "medal", **m}}
+                  for m in medals["medals"]]
+    try:
+        fresh = await asyncio.to_thread(season_store.claim, "announced", found, [m["id"] for m in medals["medals"]])
+    except Exception as exc:
+        LOGGER.warning("achievement claim failed, will retry next poll: %s", exc)
+        return 0
+    if not fresh:
+        return 0
+    for item in fresh:
         coaching_log.save_insight(
-            PROJECT_ID, "system-achievements", email,
-            category="milestone",
-            content=f"{ach['icon']} {ach['label']}",
-            context=_json.dumps(ach),
+            PROJECT_ID, "system-achievements", email, category="milestone",
+            content=item["text"], context=_json.dumps(item["context"]),
         )
-        sent += _send_push_to_subs(
-            subs, email, f"🎉 {ach['label']}", body, private_key, url="/goals",
-        )
-    return sent
+    if not daytime:
+        return 0
+    title = "New achievement 🏅" if len(fresh) == 1 else f"{len(fresh)} new achievements 🏅"
+    return _send_push_to_subs(
+        subs, email, title, " · ".join(i["text"] for i in fresh[:3]), private_key, url="/achievements")
 
 
 async def _check_plan_milestones(email: str, subs: list, private_key: str) -> int:
@@ -2664,7 +2482,7 @@ async def send_reminders():
                     url="/skin",
                 )
 
-        total_sent += await _check_goal_achievements(email, subs, private_key)
+        total_sent += await _check_goal_achievements(email, subs, private_key, now.hour)
         total_sent += await _check_plan_milestones(email, subs, private_key)
 
     LOGGER.info("send-reminders: sent %d notifications at %s", total_sent, current_hhmm)

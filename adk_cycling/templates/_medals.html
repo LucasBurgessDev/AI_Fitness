@@ -1,0 +1,26 @@
+<style>
+  .medal { --size: 46px; flex: none; width: var(--size); height: var(--size); border-radius: 50%; display: grid; place-items: center; background: conic-gradient(var(--mc, var(--accent)) var(--deg, 0deg), var(--surface-2) 0deg); }
+  .medal i { width: 82%; height: 82%; border-radius: 50%; background: var(--surface); display: grid; place-items: center; font-style: normal; font-size: calc(var(--size) * 0.4); line-height: 1; }
+  .medal.won { --mc: var(--amber); --deg: 360deg; } .medal.none i { filter: grayscale(1); opacity: 0.55; }
+  .mrow { display: flex; align-items: center; gap: 0.85rem; padding: 0.7rem 0; border-top: 1px solid var(--border); } .mrow:first-of-type { border-top: 0; }
+  .mrow > div { flex: 1; min-width: 0; } .mrow b { display: block; font-size: 0.92rem; font-weight: 600; } .mrow small { display: block; font-size: 0.8rem; color: var(--text-muted); margin-top: 0.1rem; line-height: 1.4; }
+</style>
+<script>
+  const Medals = (() => {
+    const ICON = {races: '🏁', longest_run: '🏃', longest_ride: '🚴', bricks: '⚡', run_total: '👟', ride_total: '🗺️', strength: '💪', weight: '⚖️', goals: '🎯', food: '🍽️',
+      streak_active_days: '🔥', streak_sleep_goal: '😴', streak_step_goal: '👣', streak_checkin: '✅'};
+    const n = v => (+v).toLocaleString('en-GB', {maximumFractionDigits: 1}), u = x => x ? ' ' + x : '';
+    const when = iso => new Date(iso + 'T12:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short', ...(iso.slice(0, 4) === String(new Date().getFullYear()) ? {} : {year: 'numeric'})});
+    const won = f => f.tiers.filter(t => t.date).length;
+    const disc = (key, pct, cls = '') => `<span class="medal ${cls}" style="--deg:${pct * 3.6}deg" aria-hidden="true"><i>${ICON[key] || '🏅'}</i></span>`;
+    // "to go" reads better than a percentage, and works for weight too, where less is more.
+    const left = f => f.next == null ? 'All earned' : f.key === 'weight' ? `${n(f.value - f.next)} kg to go to reach ${n(f.next)} kg`
+      : f.key.startsWith('streak_') ? `${n(f.value)} now, best ${n(f.best)}. Next at ${n(f.next)}`
+      : f.key.startsWith('longest_') ? (f.value ? `Best so far ${n(f.value)} km. Next at ${n(f.next)} km` : `First at ${n(f.next)} km`)
+      : f.value ? `${n(f.value)} of ${n(f.next)}${u(f.unit)}` : `First at ${n(f.next)}${u(f.unit)}`;
+    const text = m => `${m.title}: ${n(m.tier)}${u(m.unit)}`;
+    const wonRow = m => `<div class="mrow">${disc(m.key, 100, 'won')}<div><b>${text(m)}</b><small>${when(m.date)}</small></div></div>`;
+    const nextRow = f => `<div class="mrow">${disc(f.key, f.pct)}<div><b>${f.title}</b><small>${left(f)}</small></div></div>`;
+    return {n, u, when, won, disc, left, text, wonRow, nextRow};
+  })();
+</script>

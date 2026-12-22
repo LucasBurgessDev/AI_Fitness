@@ -35,17 +35,23 @@ _cache: dict[str, Any] | None = None
 _cache_ts: float = 0.0
 
 
-def _read_live() -> dict[str, Any]:
-    """Read the blob. A missing blob is a normal first run; other errors raise."""
-    if not _GCS_BUCKET:
-        return copy.deepcopy(_cache) if _cache is not None else copy.deepcopy(DEFAULTS)
+def _blob():
     from google.cloud import storage
+    return storage.Client().bucket(_GCS_BUCKET).blob(_GCS_OBJECT)
+
+
+def _read_live() -> tuple[dict[str, Any], int]:
+    """The blob and its version. A missing blob is a normal first run (version 0);
+    other errors raise."""
+    if not _GCS_BUCKET:
+        return copy.deepcopy(_cache) if _cache is not None else copy.deepcopy(DEFAULTS), 0
     from google.cloud.exceptions import NotFound
-    blob = storage.Client().bucket(_GCS_BUCKET).blob(_GCS_OBJECT)
+    blob = _blob()
     try:
-        return {**copy.deepcopy(DEFAULTS), **json.loads(blob.download_as_text())}
+        text = blob.download_as_text()
+        return {**copy.deepcopy(DEFAULTS), **json.loads(text)}, blob.generation
     except NotFound:
-        return copy.deepcopy(DEFAULTS)
+        return copy.deepcopy(DEFAULTS), 0
 
 
 def load() -> dict[str, Any]:
@@ -54,7 +60,7 @@ def load() -> dict[str, Any]:
     if _cache is not None and time.monotonic() - _cache_ts < _CACHE_TTL_S:
         return copy.deepcopy(_cache)
     try:
-        _cache = _read_live()
+        _cache, _ = _read_live()
         _cache_ts = time.monotonic()
     except Exception as exc:
         LOGGER.warning("Could not load season data (%s)", exc)
@@ -64,21 +70,55 @@ def load() -> dict[str, Any]:
 
 
 def update(mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
-    """Apply `mutate` to a fresh copy and persist it. Raises if GCS is unavailable."""
+    """Apply `mutate` to a fresh copy and persist it. Raises if GCS is unavailable.
+
+    The live and dev apps share this blob, so the write only lands if nobody else has
+    written since the read; otherwise `mutate` runs again on the newer copy.
+    """
     global _cache, _cache_ts
     with _lock:
-        data = _read_live()
-        mutate(data)
-        log = data["body_log"]
-        for old in sorted(log)[:-_BODY_LOG_KEEP_DAYS]:
-            del log[old]
-        if _GCS_BUCKET:
-            from google.cloud import storage
-            storage.Client().bucket(_GCS_BUCKET).blob(_GCS_OBJECT).upload_from_string(
-                json.dumps(data, indent=2, ensure_ascii=False), content_type="application/json",
-            )
-        else:
-            LOGGER.warning("GCS_PROFILE_BUCKET not set — season data kept in memory only")
-        _cache = data
-        _cache_ts = time.monotonic()
-        return copy.deepcopy(data)
+        for attempt in range(5):
+            data, version = _read_live()
+            mutate(data)
+            log = data["body_log"]
+            for old in sorted(log)[:-_BODY_LOG_KEEP_DAYS]:
+                del log[old]
+            if _GCS_BUCKET:
+                from google.api_core.exceptions import PreconditionFailed
+                try:
+                    _blob().upload_from_string(
+                        json.dumps(data, indent=2, ensure_ascii=False), content_type="application/json",
+                        if_generation_match=version,
+                    )
+                except PreconditionFailed:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.2 * (attempt + 1))
+                    continue
+            else:
+                LOGGER.warning("GCS_PROFILE_BUCKET not set — season data kept in memory only")
+            _cache = data
+            _cache_ts = time.monotonic()
+            return copy.deepcopy(data)
+    raise RuntimeError("unreachable")
+
+
+def claim(key: str, items: list[dict[str, Any]], known: list[str]) -> list[dict[str, Any]]:
+    """Return the items whose id nobody has claimed yet, and claim them. The very first
+    call claims everything, `known` included, and returns nothing, so switching this on
+    doesn't announce years of history."""
+    seen = load().get(key)
+    if seen is not None and all(i["id"] in seen for i in items):
+        return []  # the usual case: nothing to write
+    fresh: list[dict[str, Any]] = []
+
+    def mutate(data: dict[str, Any]) -> None:
+        fresh.clear()  # may run more than once
+        if data.get(key) is None:
+            data[key] = sorted({*known, *(i["id"] for i in items)})
+            return
+        fresh.extend(i for i in items if i["id"] not in data[key])
+        data[key] += [i["id"] for i in fresh]
+
+    update(mutate)
+    return fresh

@@ -5,7 +5,7 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}
+{% block page_style %}{% include "_medals.html" %}
 <style>
   .page-main { flex: 1; padding: 1.5rem; max-width: var(--page); margin: 0 auto; width: 100%; overflow-x: clip; }
 
@@ -55,9 +55,7 @@
 
   /* ── Week summary bar ── */
   .week-bar {
-    background: var(--surface); border-radius: 12px; border: 1px solid var(--border);
-    box-shadow: var(--shadow); padding: 0.9rem 1.1rem; margin-bottom: 1.5rem;
-    display: flex; flex-wrap: wrap; gap: 1.1rem 2rem; align-items: flex-start;
+    margin: 0.8rem 0; display: flex; flex-wrap: wrap; gap: 0.9rem 2rem; align-items: flex-start;
   }
   .week-bar-item { display: flex; flex-direction: column; gap: 0.15rem; }
   .week-bar-label { font-size: 0.65rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); }
@@ -68,31 +66,16 @@
   .trend-down { background: rgba(255,79,31,0.10);  color: var(--watts); }
   .trend-flat { background: rgba(107,122,153,0.10); color: var(--text-muted); }
 
-  /* ── Calorie strip ── */
-  .cal-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.85rem; margin-bottom: 1.5rem; }
-  .cal-card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    box-shadow: var(--shadow); padding: 0.9rem 1rem;
-  }
-  .cal-card-label { font-size: 0.65rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 0.35rem; }
-  .cal-card-val { font-family: 'JetBrains Mono', monospace; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; }
-  .cal-card-sub { font-size: 0.68rem; color: var(--text-muted); margin-top: 0.2rem; }
-  .cal-surplus { color: var(--watts); }
-  .cal-deficit { color: var(--green); }
-
-  /* ── Activities table ── */
-  .table-card { background: var(--surface); border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow-md); overflow: hidden; }
-  .table-hdr { padding: 0.8rem 1.1rem; border-bottom: 1px solid var(--border); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-  th { background: var(--surface-2); padding: 0.5rem 0.85rem; text-align: left; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); border-bottom: 1px solid var(--border); white-space: nowrap; }
-  td { padding: 0.55rem 0.85rem; border-bottom: 1px solid var(--border); color: var(--text); white-space: nowrap; }
-  tr:last-child td { border-bottom: none; }
-  tr:hover td { background: var(--surface-2); }
-  .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 20px; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; }
-  .badge-cycling { background: rgba(0,200,255,0.12); color: var(--accent); }
-  .badge-running { background: rgba(0,224,155,0.12); color: var(--green); }
-  .badge-other { background: rgba(107,122,153,0.12); color: var(--text-muted); }
+  /* ── Panels ── */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.2rem; margin-bottom: 1.25rem; }
+  .panel[hidden] { display: none; }
+  .panel h2 { font-size: 1rem; font-weight: 600; } .panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: 0.3rem; }
+  .panel-head a { color: var(--accent); font-size: 0.86rem; text-decoration: none; padding: 0.4rem 0; }
+  .panel h3 { font-size: 0.8rem; font-weight: 500; color: var(--text-muted); margin-top: 0.7rem; }
+  .panel-note { font-size: 0.86rem; color: var(--text-muted); line-height: 1.5; } .panel-note a { color: var(--accent); }
+  .act { display: flex; justify-content: space-between; gap: 1rem; padding: 0.6rem 0; border-top: 1px solid var(--border); font-size: 0.9rem; } #acts { margin-top: 0.8rem; }
+  .act small { display: block; color: var(--text-muted); font-size: 0.8rem; } .act > span { font-family: 'JetBrains Mono', monospace; font-size: 0.84rem; white-space: nowrap; }
+  .act .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 0.5rem; }
 
   .empty-state { text-align: center; padding: 3rem 1.5rem; color: var(--text-muted); }
   .empty-state a { color: var(--accent); text-decoration: none; font-weight: 500; }
@@ -104,10 +87,11 @@
 
   @media (max-width: 600px) {
     .page-main { padding: 1rem; }
-    .kpi-grid { grid-template-columns: 1fr; }
-    .kpi-card { padding: 1rem; }
-    .cal-strip { grid-template-columns: 1fr 1fr 1fr; }
-    .cal-card-val { font-size: 1.1rem; }
+    .kpi-grid { grid-template-columns: 1fr 1fr; gap: 0.7rem; }
+    .kpi-card { padding: 0.9rem 0.6rem; gap: 0.5rem; }
+    .kpi-card .ring-wrap { width: 104px; }
+    .kpi-card .sparkline-wrap { height: 28px; }
+    .kpi-card > .ring-actual { text-align: center; }
   }
 
   /* ── Quotes carousel ── */
@@ -191,29 +175,6 @@
   .streak-widget--pb { animation: streak-pulse 2.2s ease-in-out infinite; border-color: rgba(255,184,48,0.4); }
   .streak-widget--pb .streak-num { color: var(--amber); }
 
-  /* ── Badge shelf ── */
-  .badge-shelf-wrap { margin-bottom: 1.5rem; }
-  .badge-shelf-title {
-    font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
-    color: var(--text-muted); margin-bottom: 0.6rem;
-  }
-  .badge-shelf {
-    display: flex; gap: 0.65rem; overflow-x: auto; padding-bottom: 0.3rem;
-    scrollbar-width: thin;
-  }
-  .badge-pill {
-    flex-shrink: 0; display: flex; align-items: center; gap: 0.5rem;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    box-shadow: var(--shadow); padding: 0.55rem 0.8rem; min-width: 180px;
-  }
-  .badge-pill-icon { font-size: 1.3rem; line-height: 1; }
-  .badge-pill-label { font-size: 0.76rem; font-weight: 600; color: var(--text); line-height: 1.25; }
-  .badge-pill-date { font-size: 0.65rem; color: var(--text-muted); margin-top: 0.1rem; }
-  .badge-shelf-empty {
-    font-size: 0.82rem; color: var(--text-muted); background: var(--surface);
-    border: 1px dashed var(--border); border-radius: 12px; padding: 0.85rem 1rem;
-  }
-
   /* ── Toast ── */
   #toast-stack {
     position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
@@ -244,52 +205,28 @@
 
   <div class="now-strip" id="now-strip" hidden></div>
 
-  <div class="quote-card" id="quote-card">
-    <div class="quote-text" id="quote-text"></div>
-    <div class="quote-author" id="quote-author"></div>
-    <div class="quote-progress"><div class="quote-progress-fill" id="quote-progress-fill"></div></div>
-  </div>
-
   <div id="loading" class="loading-state"><div class="spinner"></div> Loading your data…</div>
 
   <div id="toast-stack"></div>
   <canvas id="confetti-canvas"></canvas>
 
   <div id="content" style="display:none">
-    <!-- Week summary bar -->
-    <div class="week-bar" id="week-bar"></div>
+    <div class="kpi-grid" id="kpi-grid"></div>
+    <div id="empty-kpis" class="empty-state" style="display:none">
+      <p style="font-size:0.95rem;font-weight:600;margin-bottom:0.35rem">No weekly targets set</p>
+      <p style="font-size:0.85rem">Head to <a href="/settings#goals">Settings</a> to set your weekly goals.</p>
+    </div>
 
-    <!-- Streak strip -->
     <div class="streak-strip" id="streak-strip" style="display:none"></div>
 
-    <!-- Achievements / badge shelf -->
-    <div class="badge-shelf-wrap" id="badge-shelf-wrap" style="display:none">
-      <div class="badge-shelf-title">Achievements</div>
-      <div id="badge-shelf"></div>
-    </div>
+    <section class="panel" id="medals" hidden></section>
 
-    <!-- Calorie summary -->
-    <div class="cal-strip" id="cal-strip" style="display:none"></div>
+    <section class="panel" id="week-card"><h2>This week</h2><div class="week-bar" id="week-bar"></div><p class="panel-note" id="week-food"></p><div id="acts"></div></section>
 
-    <!-- KPI rings -->
-    <div class="kpi-grid" id="kpi-grid"></div>
-
-    <!-- Empty state -->
-    <div id="empty-kpis" class="empty-state" style="display:none">
-      <p style="font-size:1.5rem;margin-bottom:0.5rem">🎯</p>
-      <p style="font-size:0.95rem;font-weight:600;margin-bottom:0.35rem">No weekly targets set</p>
-      <p style="font-size:0.85rem">Head to <a href="/settings">Settings</a> to set your weekly goals.</p>
-    </div>
-
-    <!-- This week's activities -->
-    <div class="table-card" id="acts-card" style="display:none">
-      <div class="table-hdr">This Week's Activities</div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Date</th><th>Activity</th><th>Type</th><th>Duration</th><th>Distance</th><th>Avg HR</th></tr></thead>
-          <tbody id="acts-tbody"></tbody>
-        </table>
-      </div>
+    <div class="quote-card" id="quote-card">
+      <div class="quote-text" id="quote-text"></div>
+      <div class="quote-author" id="quote-author"></div>
+      <div class="quote-progress"><div class="quote-progress-fill" id="quote-progress-fill"></div></div>
     </div>
   </div>
 </div>
@@ -411,7 +348,6 @@
 
   const sparkCharts = {};
   let anyGoalHitThisRender = false;
-  let anyStreakPbThisRender = false;
 
   function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
   function isDark() { return document.documentElement.getAttribute('data-theme') !== 'light'; }
@@ -450,7 +386,7 @@
     return `<span class="trend-pill trend-flat">→</span>`;
   }
 
-  function renderWeekBar(actuals, prev, weightLatest, weekStart, weekEnd) {
+  function renderWeekBar(actuals, prev, weekStart, weekEnd) {
     const bar = document.getElementById('week-bar');
 
     // Set week range label
@@ -463,15 +399,8 @@
       { label: 'Cycling', val: (actuals.cycling_km || 0).toFixed(1) + ' km', trend: trendPill(actuals.cycling_km, prev.cycling_km) },
       { label: 'Running', val: (actuals.running_km || 0).toFixed(1) + ' km', trend: trendPill(actuals.running_km, prev.running_km) },
       { label: 'Active Hours', val: (actuals.hours || 0).toFixed(1) + ' hrs', trend: trendPill(actuals.hours, prev.hours) },
-      { label: 'Active Days', val: String(actuals.active_days || 0), trend: trendPill(actuals.active_days, prev.active_days) },
       { label: 'Elevation', val: (actuals.elevation_m || 0).toLocaleString() + ' m', trend: trendPill(actuals.elevation_m, prev.elevation_m) },
     ];
-    if (weightLatest && weightLatest.weight_kg != null) {
-      items.push({ label: 'Weight', val: weightLatest.weight_kg.toFixed(1) + ' kg', trend: '' });
-    }
-    if (weightLatest && weightLatest.body_fat_pct != null) {
-      items.push({ label: 'Body Fat', val: weightLatest.body_fat_pct.toFixed(1) + '%', trend: '' });
-    }
     bar.innerHTML = items.map(i => `
       <div class="week-bar-item">
         <div class="week-bar-label">${i.label}</div>
@@ -482,34 +411,10 @@
       </div>`).join('');
   }
 
-  function renderCalorieStrip(cal) {
-    const strip = document.getElementById('cal-strip');
-    if (!cal) { strip.style.display = 'none'; return; }
-    strip.style.display = '';
-
-    const netVal = cal.net;
-    const netClass = netVal == null ? '' : netVal > 0 ? 'cal-deficit' : 'cal-surplus';
-    const netSign = netVal == null ? '' : netVal > 0 ? '+' : '';
-    const netLabel = netVal == null ? 'no food data yet'
-      : netVal > 0 ? 'deficit — on track'
-      : 'surplus — over eaten';
-
-    strip.innerHTML = `
-      <div class="cal-card">
-        <div class="cal-card-label">Burned (Garmin)</div>
-        <div class="cal-card-val" style="color:var(--amber)">${cal.total_burned ? cal.total_burned.toLocaleString() : '—'}</div>
-        <div class="cal-card-sub">kcal this week</div>
-      </div>
-      <div class="cal-card">
-        <div class="cal-card-label">Eaten (tracked)</div>
-        <div class="cal-card-val" style="color:var(--accent)">${cal.total_eaten ? cal.total_eaten.toLocaleString() : '—'}</div>
-        <div class="cal-card-sub">kcal logged</div>
-      </div>
-      <div class="cal-card">
-        <div class="cal-card-label">Net</div>
-        <div class="cal-card-val ${netClass}">${netVal != null ? netSign + Math.abs(netVal).toLocaleString() : '—'}</div>
-        <div class="cal-card-sub">${netLabel}</div>
-      </div>`;
+  function renderFood(cal) {
+    const el = document.getElementById('week-food'), g = cal && cal.net_per_day;
+    el.innerHTML = g == null ? 'Food: no full days logged this week yet. <a href="/calories">Log food</a>'
+      : `Food: ${Math.abs(g).toLocaleString()} kcal a day ${g >= 0 ? 'under' : 'over'} what you burned, over ${cal.days} logged day${cal.days === 1 ? '' : 's'}.`;
   }
 
   function renderRings(kpis, actuals, weightLatest, history) {
@@ -563,8 +468,8 @@
       });
 
       const sparkId = `spark-${key}`;
-      const actualFmt = actual != null ? actual.toFixed(meta.decimals) : '—';
-      const targetFmt = target.toFixed(meta.decimals);
+      const actualFmt = actual != null ? actual.toLocaleString('en-GB', {maximumFractionDigits: meta.decimals}) : '—';
+      const targetFmt = target.toLocaleString('en-GB', {maximumFractionDigits: meta.decimals});
 
       // For "target" KPIs (weight, body fat) show the actual value in the ring
       // and a delta label — the % fill still shows proximity to goal visually
@@ -583,9 +488,9 @@
       } else {
         hitGoal = pct >= 100;
         ringInner = `<div class="ring-pct" style="color:${color}">${pct}%</div>
-                     <div class="ring-actual">${actualFmt} ${meta.unit}</div>`;
+                     <div class="ring-actual">${actualFmt}${meta.unit === 'steps' ? '' : ' ' + meta.unit}</div>`;
         ringSubLabel = ELEV_ADJUSTED_KEYS.has(key)
-          ? `Target: ${targetFmt} ${meta.unit} · <span title="Climbing counts extra toward this goal — 1m of elevation gain ≈ 8m of flat distance (Naismith's rule)" style="text-decoration:underline dotted;cursor:help">incl. elevation credit</span>`
+          ? `Target: ${targetFmt} ${meta.unit} · <span title="Climbing counts extra toward this goal — 1m of elevation gain ≈ 8m of flat distance (Naismith's rule)" style="text-decoration:underline dotted;cursor:help">climbs count</span>`
           : `Target: ${targetFmt} ${meta.unit}`;
       }
 
@@ -600,12 +505,12 @@
           </div>
         </div>
         <div class="ring-actual" style="font-size:0.7rem">${ringSubLabel}</div>
-        ${hist.length > 1 ? `<div class="sparkline-wrap"><canvas id="${sparkId}"></canvas></div>` : ''}
+        ${hist.some(v => v) ? `<div class="sparkline-wrap"><canvas id="${sparkId}"></canvas></div>` : ''}
       `;
       grid.appendChild(card);
       if (hitGoal) anyGoalHitThisRender = true;
 
-      if (hist.length > 1) {
+      if (hist.some(v => v)) {
         requestAnimationFrame(() => {
           const canvas = document.getElementById(sparkId);
           if (!canvas) return;
@@ -628,16 +533,7 @@
     });
   }
 
-  function actBadge(type) {
-    if (['virtual_ride','indoor_cycling','road_cycling','road_biking','gravel_cycling','cycling','spinning','mountain_biking'].includes(type))
-      return `<span class="badge badge-cycling">${type.replace(/_/g,' ')}</span>`;
-    if (['running','treadmill_running','trail_running'].includes(type))
-      return `<span class="badge badge-running">${type.replace(/_/g,' ')}</span>`;
-    return `<span class="badge badge-other">${(type||'unknown').replace(/_/g,' ')}</span>`;
-  }
-
   function renderStreaks(streaks) {
-    anyStreakPbThisRender = false;
     const strip = document.getElementById('streak-strip');
     if (!streaks) { strip.style.display = 'none'; return; }
 
@@ -650,8 +546,7 @@
 
     strip.innerHTML = WIDGETS.map(w => {
       const s = streaks[w.key] || { current: 0, best: 0 };
-      const isPb = s.best > 0 && s.current === s.best;
-      if (isPb) anyStreakPbThisRender = true;
+      const isPb = s.best >= 3 && s.current === s.best;
       return `<div class="streak-widget${isPb ? ' streak-widget--pb' : ''}">
         <div class="streak-icon">${isPb ? '🔥' : w.icon}</div>
         <div class="streak-num">${s.current}</div>
@@ -664,46 +559,25 @@
   }
 
   function renderActivities(acts) {
-    const card = document.getElementById('acts-card');
-    const tbody = document.getElementById('acts-tbody');
-    if (!acts || !acts.length) { card.style.display = 'none'; return; }
-    card.style.display = '';
-    tbody.innerHTML = acts.map(a => `
-      <tr>
-        <td style="font-family:'JetBrains Mono',monospace;font-size:0.78rem">${a.date}</td>
-        <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis">${a.title||'—'}</td>
-        <td>${actBadge(a.activity_type)}</td>
-        <td>${fmtDur(a.duration_s)}</td>
-        <td>${fmtDist(a.distance_m)}</td>
-        <td>${a.avg_hr ? Math.round(a.avg_hr)+' bpm' : '—'}</td>
-      </tr>`).join('');
+    const colour = t => /run/.test(t) ? '--green' : /cycl|bik|rid|spin/.test(t) ? '--accent' : /strength/.test(t) ? '--purple' : '--text-muted';
+    document.getElementById('acts').replaceChildren(...(acts || []).map(a => {
+      const row = document.createElement('div'), left = document.createElement('div'), dot = document.createElement('span'), sub = document.createElement('small'), right = document.createElement('span');
+      row.className = 'act'; dot.className = 'dot'; dot.style.background = `var(${colour(a.activity_type)})`;
+      sub.textContent = new Date(a.date + 'T12:00').toLocaleDateString('en-GB', {weekday: 'long'}) + (a.avg_hr ? ` · heart rate ${Math.round(a.avg_hr)}` : '');
+      left.append(dot, a.title || a.activity_type.replace(/_/g, ' '), sub);
+      right.textContent = [a.distance_m ? fmtDist(a.distance_m) : '', fmtDur(a.duration_s)].filter(Boolean).join(' · ');
+      row.append(left, right); return row;
+    }));
   }
 
-  function relDate(dateStr) {
-    const days = Math.round((new Date(today() + 'T00:00:00') - new Date(dateStr + 'T00:00:00')) / 86400000);
-    if (days <= 0) return 'today';
-    if (days === 1) return 'yesterday';
-    if (days < 7) return `${days}d ago`;
-    return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {day:'numeric', month:'short'});
-  }
   function today() { return new Date().toISOString().slice(0, 10); }
 
-  function renderBadgeShelf(list) {
-    const wrap = document.getElementById('badge-shelf-wrap');
-    const shelf = document.getElementById('badge-shelf');
-    wrap.style.display = '';
-    if (!list || !list.length) {
-      shelf.innerHTML = `<div class="badge-shelf-empty">Hit a weekly goal or beat a streak to earn your first badge.</div>`;
-      return;
-    }
-    shelf.innerHTML = list.map(a => `
-      <div class="badge-pill">
-        <div class="badge-pill-icon">${a.icon || '🏅'}</div>
-        <div>
-          <div class="badge-pill-label">${a.label}${a.value != null ? ` — ${a.value}${a.unit || ''}` : ''}</div>
-          <div class="badge-pill-date">${relDate(a.date)}</div>
-        </div>
-      </div>`).join('');
+  function renderMedals(D) {
+    const box = document.getElementById('medals'), by = Object.fromEntries(D.families.map(f => [f.key, f]));
+    box.innerHTML = `<div class="panel-head"><h2>Achievements</h2><a href="/achievements">See all ${D.earned} ›</a></div>
+      ${D.medals.length ? Medals.wonRow(D.medals[0]) : ''}
+      ${D.next_up.length ? `<h3>Closest to earning</h3>${D.next_up.map(k => Medals.nextRow(by[k])).join('')}` : '<p class="panel-note">Finish a session or log a day to start your first one.</p>'}`;
+    box.hidden = false;
   }
 
   // ── Toast ──
@@ -766,46 +640,36 @@
   // Session-level: page is "alive" while a goal is currently met, but only bursts
   // once per tab session so reloading the page doesn't replay it every time.
   function triggerSessionCelebration() {
-    if (!(anyGoalHitThisRender || anyStreakPbThisRender)) return;
+    if (!anyGoalHitThisRender) return;
     const flagKey = 'cc-session-confetti-' + today();
     if (sessionStorage.getItem(flagKey)) return;
     sessionStorage.setItem(flagKey, '1');
     confettiBurst(70);
   }
 
-  // Achievement-level: fires once per newly-earned badge, ever (localStorage-backed),
-  // regardless of how many times the page is reloaded afterwards.
-  function triggerAchievementCelebrations(list) {
-    if (!list || !list.length) return;
-    let seen;
-    try { seen = new Set(JSON.parse(localStorage.getItem('cc-seen-achievements') || '[]')); }
-    catch (_) { seen = new Set(); }
-    const fresh = list.filter(a => !seen.has(a.id));
+  // Once per achievement, however many arrive together. The first visit just takes note
+  // of what's already there, so years of history don't all go off at once.
+  function celebrateNew(list) {
+    const key = 'cc-medals-seen', saved = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify(list.map(m => m.id)));
+    if (saved == null) return;
+    const seen = new Set(JSON.parse(saved)), fresh = list.filter(m => !seen.has(m.id));
     if (!fresh.length) return;
-    fresh.forEach((a, i) => {
-      setTimeout(() => {
-        confettiBurst(140);
-        showToast(`🎉 New badge: ${a.label}`);
-      }, i * 900);
-      seen.add(a.id);
-    });
-    localStorage.setItem('cc-seen-achievements', JSON.stringify([...seen].slice(-200)));
+    confettiBurst(140);
+    showToast(fresh.length === 1 ? `🏅 ${Medals.text(fresh[0])}` : `🏅 ${fresh.length} new achievements`);
   }
 
   let _data = null;
 
   function renderAll(data) {
     _data = data;
-    renderWeekBar(data.actuals, data.prev_week || {}, data.weight_latest, data.week_start, data.week_end);
-    renderStreaks(data.streaks);
-    renderCalorieStrip(data.calories_week);
+    renderWeekBar(data.actuals, data.prev_week || {}, data.week_start, data.week_end);
+    renderFood(data.calories_week);
     renderRings(data.kpis, data.actuals, data.weight_latest, data.history);
     renderActivities(data.this_week_activities);
-    renderBadgeShelf(data.achievements);
     document.getElementById('loading').style.display = 'none';
     document.getElementById('content').style.display = '';
     triggerSessionCelebration();
-    triggerAchievementCelebrations(data.achievements);
   }
 
   function reloadCharts() { if (_data) renderRings(_data.kpis, _data.actuals, _data.weight_latest, _data.history); }
@@ -846,6 +710,14 @@
     strip.hidden = false;
   }
 
-  document.addEventListener('DOMContentLoaded', () => { loadData(); loadNow().catch(() => {}); });
+  // Reads the whole history, so it arrives after the rings rather than holding them up.
+  async function loadMedals() {
+    const res = await fetch('/api/achievements');
+    if (!res.ok) return;
+    const D = await res.json();
+    renderStreaks(D.streaks); renderMedals(D); celebrateNew(D.medals);
+  }
+
+  document.addEventListener('DOMContentLoaded', () => { loadData(); loadNow().catch(() => {}); loadMedals().catch(() => {}); });
 </script>
 {% endblock %}

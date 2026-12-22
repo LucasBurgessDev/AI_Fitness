@@ -270,3 +270,36 @@ def get_mind() -> dict[str, Any]:
                      for r in evening if (r.get("gratitude") or "").strip()][:20],
         "notes": sorted(notes, key=lambda n: n["date"], reverse=True)[:20],
     }
+
+
+def get_achievements() -> dict[str, Any]:
+    """Every achievement, from the whole history."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import achievements
+
+    def rows(sql: str) -> list[dict]:
+        try:
+            return _query(sql)
+        except Exception as exc:  # self-logged tables may not exist yet
+            LOGGER.warning("Achievements query skipped: %s", exc)
+            return []
+
+    g = f"{PROJECT_ID}.garmin"
+    with ThreadPoolExecutor(5) as pool:
+        acts = pool.submit(load_activities, 3650)
+        stats = pool.submit(_query, f"""
+            SELECT date, steps, step_goal, sleep_total_hr, weight_lbs FROM `{g}.garmin_stats`
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1""")
+        checkins = pool.submit(rows, f"""
+            SELECT date FROM `{g}.morning_checkin` UNION DISTINCT SELECT date FROM `{g}.evening_checkin`""")
+        food = pool.submit(rows, f"SELECT date FROM `{g}.calorie_entries` WHERE calories_eaten IS NOT NULL")
+        # The sync just after midnight on a Monday can still be finishing off last week.
+        weeks = pool.submit(rows, f"""
+            SELECT JSON_VALUE(context, '$.key') AS key, DATE(TIMESTAMP_SUB(timestamp, INTERVAL 3 HOUR)) AS date
+            FROM `{g}.coaching_log`
+            WHERE session_id = 'system-achievements' AND JSON_VALUE(context, '$.type') = 'kpi'""")
+        return achievements.collection(
+            acts.result(), stats.result(), [r["date"] for r in checkins.result()], [r["date"] for r in food.result()],
+            [(r["key"], str(r["date"])) for r in weeks.result() if r["key"] in achievements.WEEKLY_GOALS],
+            season_store.load()["races"], _target_weight_kg(), today_local())
