@@ -912,6 +912,21 @@ async def api_calories_entry(request: Request):
 
     if not date_str:
         raise HTTPException(status_code=400, detail="date is required")
+    try:
+        amounts = [float(v) for v in (calories_eaten, sugar_g, protein_g) if v is not None]
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Amounts need to be numbers.")
+    if calories_eaten is None or any(not 0 <= v <= 15000 for v in amounts):
+        raise HTTPException(status_code=400, detail="Check those numbers and try again.")
+
+    # add: a meal on top of the day's total, summed in the database so a stale page
+    # can't overwrite it. Otherwise replace, but only the columns that were sent.
+    if body.get("add"):
+        sets = [f"{c} = IF(S.{c} IS NULL, T.{c}, IFNULL(T.{c}, 0) + S.{c})"
+                for c in ("calories_eaten", "sugar_g", "protein_g")]
+    else:
+        sets = [f"{c} = S.{c}" for c in ("calories_eaten", "sugar_g", "protein_g", "notes") if c in body]
+    set_sql = ", ".join(sets + ["updated_at = S.updated_at"])
 
     client = bigquery.Client(project=PROJECT_ID)
     now_ts = datetime.now(timezone.utc).isoformat()
@@ -923,8 +938,7 @@ async def api_calories_entry(request: Request):
                   @notes AS notes, @updated AS updated_at) S
     ON T.date = S.date
     WHEN MATCHED THEN
-      UPDATE SET calories_eaten = S.calories_eaten, sugar_g = S.sugar_g, protein_g = S.protein_g,
-                 notes = S.notes, updated_at = S.updated_at
+      UPDATE SET {set_sql}
     WHEN NOT MATCHED THEN
       INSERT (date, calories_eaten, sugar_g, protein_g, notes, updated_at)
       VALUES (S.date, S.calories_eaten, S.sugar_g, S.protein_g, S.notes, S.updated_at)
@@ -943,7 +957,7 @@ async def api_calories_entry(request: Request):
         client.query(sql, job_config=job_config).result()
     except Exception as exc:
         LOGGER.exception("Calories entry BQ error: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "Couldn't save that. Try again."}, status_code=500)
 
     import bq_cache
     bq_cache.clear()

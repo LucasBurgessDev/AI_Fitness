@@ -211,6 +211,13 @@
           <div class="field-sep">
             <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.5rem">Tracked your eating?</div>
             <div class="toggle-group" id="e-track"></div>
+            <div id="e-food" style="display:none;margin-top:0.7rem">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem">
+                <label class="field" style="margin:0">Calories today<input id="e-kcal" type="number" inputmode="numeric" min="0" max="15000"></label>
+                <label class="field" style="margin:0">Protein (g)<input id="e-protein" type="number" inputmode="decimal" min="0" max="1000" step="any"></label>
+              </div>
+              <div class="sub" style="font-size:0.8rem;margin-top:0.4rem">Saved to Food, so you only enter it once.</div>
+            </div>
           </div>
           <div class="field-sep">
             <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.5rem">Worked late?</div>
@@ -434,11 +441,35 @@
     }
   }
 
+  // Today's total, if it's already on the Food page.
+  let foodLoaded = null;
+  async function fillFood() {
+    if (foodLoaded) return;
+    foodLoaded = {};
+    try {
+      const c = await api('/api/calories?days=2'), t = new Date(), i = c.dates.indexOf([t.getFullYear(), t.getMonth() + 1, t.getDate()].map(n => String(n).padStart(2, '0')).join('-'));
+      if (i < 0) return;
+      foodLoaded = {kcal: c.calories_eaten[i], protein: c.protein_g[i]};
+      if (!$('e-kcal').value) $('e-kcal').value = foodLoaded.kcal ?? '';
+      if (!$('e-protein').value) $('e-protein').value = foodLoaded.protein ?? '';
+    } catch (_) { /* they can still type it */ }
+  }
+  async function saveFood() {
+    const kcal = $('e-kcal').value, protein = $('e-protein').value;
+    if (!eTrack || (!kcal && !protein)) return;
+    if (!kcal) throw new Error('Add the calories too, or clear the protein.');
+    if (foodLoaded && +kcal === foodLoaded.kcal && (protein === '' ? null : +protein) === (foodLoaded.protein ?? null)) return;
+    const t = new Date(), entry = {date: [t.getFullYear(), t.getMonth() + 1, t.getDate()].map(n => String(n).padStart(2, '0')).join('-'), calories_eaten: Math.round(+kcal)};
+    if (protein) entry.protein_g = +protein;
+    await post('/api/calories/entry', entry);
+  }
+
   async function submitEvening() {
     if (!eMood) { alert('Pick a mood first'); return; }
     const btn = document.getElementById('e-submit');
     btn.disabled = true; btn.textContent = 'Submitting…';
     try {
+      await saveFood();  // first, because saving a total twice is harmless
       const res = await fetch('/api/checkin/evening', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -478,7 +509,7 @@
     buildYesNo('m-stretch', v => { mStretch = v; });
     buildYesNo('m-drinks',  v => { mDrinks  = v; });
     buildYesNo('e-workout', v => { eWorkout = v; });
-    buildYesNo('e-track',   v => { eTrack   = v; });
+    buildYesNo('e-track',   v => { eTrack   = v; $('e-food').style.display = v ? '' : 'none'; if (v) fillFood(); });
     buildYesNo('e-late',    v => { eLate    = v; });
     buildChoc('e-choc');
     drawBody();
