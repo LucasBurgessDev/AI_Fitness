@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -543,7 +544,7 @@ def mark_session_complete(session_id: str, note: str = "") -> str:
     return "Logged — nice work."
 
 
-def adjust_session(date: str, title: str = "", duration_min: int = 0, note: str = "") -> str:
+def adjust_session(date: str, title: str = "", duration_min: int = 0, note: str = "", session_id: str = "") -> str:
     """Adjust one day's planned session to fit real life — schedule changed, only have
     an hour today, want a longer ride Saturday, no longer commuting so a bigger slot
     opened up, etc. A pure logistics tweak to a single day, not a plan regeneration.
@@ -563,6 +564,8 @@ def adjust_session(date: str, title: str = "", duration_min: int = 0, note: str 
                Leave empty to keep the existing title.
         duration_min: New duration in minutes. Leave 0 to keep the existing duration.
         note: Optional context, e.g. "moved earlier — no longer commuting".
+        session_id: Only needed when a day holds more than one session (e.g. a ride
+              and a run). Get it from get_training_plan.
 
     Returns:
         Confirmation with the updated session, or an error message if no active plan
@@ -574,9 +577,14 @@ def adjust_session(date: str, title: str = "", duration_min: int = 0, note: str 
     if not plan.get("active"):
         return "No active training plan."
 
+    same_day = [s for s in plan["sessions"] if s.get("date") == date]
+    if len(same_day) > 1 and not session_id:
+        options = "; ".join(f"{s['title']} (id: {s['id']})" for s in same_day)
+        return f"There are {len(same_day)} sessions on {date}: {options}. Call again with session_id."
+
     updated, found, result_line = [], False, ""
     for s in plan["sessions"]:
-        if s.get("date") != date:
+        if s.get("date") != date or (session_id and s["id"] != session_id):
             updated.append(s)
             continue
         found = True
@@ -633,6 +641,31 @@ def link_session_calendar_event(session_id: str, event_id: str) -> str:
         return f"Couldn't find a session with id {session_id}."
     plan_store.save({**plan, "sessions": updated})
     return "Linked to calendar."
+
+
+def get_daily_readiness() -> str:
+    """Today's readiness verdict, this morning's body check (soreness, pain, illness),
+    what is planned, what the week still needs, today's food target, the weight
+    trend and the everyday health basics (sleep, steps, protein, strength, alcohol).
+
+    Call this first for "what should I do today", "should I train", "how recovered am I"
+    or "what should I eat today". A verdict of rest or swap overrides the training plan.
+    """
+    import season_data
+    d = season_data.get_today()
+    keep = ("date", "readiness", "sessions", "extras", "done", "week", "fuel", "weight", "basics", "next_race", "body")
+    return json.dumps({"stage": d["phase"]["label"], **{k: d[k] for k in keep}}, default=str)
+
+
+def get_race_season() -> str:
+    """The duathlon calendar: races, estimated leg times, where time could be gained,
+    preparation checks, recent brick sessions and the current stage of the season.
+
+    Call this for anything about races, duathlon, pacing, transitions or bricks.
+    Estimates are rough; always present them as a range (low_s to high_s).
+    """
+    import season_data
+    return json.dumps(season_data.get_season(), default=str)
 
 
 # ---------------------------------------------------------------------------
@@ -967,6 +1000,8 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         FunctionTool(func=create_training_event),
         FunctionTool(func=delete_calendar_event),
         FunctionTool(func=get_coaching_log),
+        FunctionTool(func=get_daily_readiness),
+        FunctionTool(func=get_race_season),
         FunctionTool(func=get_training_plan),
         FunctionTool(func=get_plan_progress),
         FunctionTool(func=suggest_next_session),

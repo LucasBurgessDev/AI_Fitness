@@ -46,6 +46,12 @@ def _session_discipline(session_type: str) -> str:
     return "running" if session_type in plan_generator.RUNNING_SESSION_TYPES else "cycling"
 
 
+def _wanted_types(s: dict) -> set[str]:
+    if s["session_type"] == "cross_train":
+        return {"strength_training"}
+    return _discipline_activity_types(s.get("discipline") or _session_discipline(s["session_type"]))
+
+
 def get_baseline_fitness(ftp_watts: float) -> dict[str, Any]:
     """Fetch current CTL/ATL plus 4-week average weekly load, for plan generation
     and ongoing progress comparison. Reuses agent._build_training_load_cte so the
@@ -219,6 +225,13 @@ def _match_sessions(sessions: list[dict], activities: list[dict], today_iso: str
         by_date.setdefault(a.get("date"), []).append(a)
 
     updated: list[dict] = []
+    # An activity can satisfy only one session — otherwise, with two sessions on a
+    # day, the ride would also "substitute" for the run that never happened.
+    claimed = {s.get("matched_activity_id") for s in sessions if s.get("matched_activity_id")}
+    same_day_types: dict[str, set] = {}
+    for s in sessions:
+        if s.get("session_type") != "rest":
+            same_day_types.setdefault(s["date"], set()).update(_wanted_types(s))
     for s in sessions:
         if s.get("status") != "pending" or s.get("session_type") == "rest":
             updated.append(s)
@@ -227,15 +240,24 @@ def _match_sessions(sessions: list[dict], activities: list[dict], today_iso: str
             updated.append(s)
             continue
 
-        candidates = by_date.get(s["date"], [])
+        wanted_types = _wanted_types(s)
+        # Gym work never stands in for a run or ride, and an activity matching
+        # another session planned that day is left for that session.
+        candidates = [
+            a for a in by_date.get(s["date"], [])
+            if a.get("activity_id") not in claimed
+            and (a.get("activity_type") in wanted_types
+                 or (a.get("activity_type") != "strength_training"
+                     and a.get("activity_type") not in same_day_types.get(s["date"], set())))
+        ]
         if not candidates:
             updated.append({**s, "status": "missed"} if s["date"] < today_iso else s)
             continue
 
-        wanted_types = _discipline_activity_types(_session_discipline(s["session_type"]))
         exact = [a for a in candidates if a.get("activity_type") in wanted_types]
         pool = exact or candidates
         best = max(pool, key=lambda a: a.get("duration_s") or 0)
+        claimed.add(best.get("activity_id"))
         new_s = {**s, "status": "completed", "matched_activity_id": best.get("activity_id")}
         if not exact:
             new_s["note"] = "substituted"

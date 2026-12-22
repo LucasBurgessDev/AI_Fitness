@@ -212,7 +212,7 @@ async def index(request: Request):
     session = _get_session(request)
     if not session:
         return RedirectResponse("/login")
-    return RedirectResponse("/goals")
+    return RedirectResponse("/today")
 
 
 @app.get("/chat", response_class=HTMLResponse)
@@ -502,6 +502,133 @@ async def skin_lesion_page(request: Request, lesion_id: str):
         request, "skin_lesion.html",
         {"email": session["email"], "lesion_id": lesion_id},
     )
+
+
+# ---------------------------------------------------------------------------
+# Duathlon season: Today, Season and Running
+# ---------------------------------------------------------------------------
+
+def _season_page(request: Request, template: str):
+    session = _get_session(request)
+    if not session:
+        return RedirectResponse("/login")
+    return templates.TemplateResponse(request, template, {"email": session["email"]})
+
+
+@app.get("/today", response_class=HTMLResponse)
+async def today_page(request: Request):
+    return _season_page(request, "today.html")
+
+
+@app.get("/season", response_class=HTMLResponse)
+async def season_page(request: Request):
+    return _season_page(request, "season.html")
+
+
+@app.get("/running", response_class=HTMLResponse)
+async def running_page(request: Request):
+    return _season_page(request, "running.html")
+
+
+async def _season_json(fn_name: str) -> JSONResponse:
+    import asyncio
+    import season_data
+    try:
+        return JSONResponse(await asyncio.to_thread(getattr(season_data, fn_name)))
+    except Exception as exc:
+        LOGGER.exception("%s error: %s", fn_name, exc)
+        return JSONResponse({"error": "Couldn't load your data. Try again in a minute."}, status_code=500)
+
+
+@app.get("/api/today")
+async def api_today(request: Request):
+    _require_session(request)
+    return await _season_json("get_today")
+
+
+@app.get("/api/season")
+async def api_season(request: Request):
+    _require_session(request)
+    return await _season_json("get_season")
+
+
+@app.get("/api/running")
+async def api_running(request: Request):
+    _require_session(request)
+    return await _season_json("get_running")
+
+
+async def _season_update(mutate) -> None:
+    import asyncio
+    import season_store
+    try:
+        await asyncio.to_thread(season_store.update, mutate)
+    except Exception as exc:
+        LOGGER.exception("Season save failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Couldn't save. Nothing was changed.")
+
+
+@app.post("/api/body")
+async def api_body_check(request: Request):
+    """Save today's body check. Submitting again replaces the day's entry."""
+    _require_session(request)
+    import duathlon
+    import season_data
+    body = await request.json()
+    try:
+        legs = int(body["legs"])
+        niggles = [{"area": str(n["area"]), "pain": int(n["pain"])} for n in body.get("niggles") or []]
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Pick how your legs feel.")
+    if not 1 <= legs <= 5 or any(
+        n["area"] not in duathlon.BODY_AREAS or not 1 <= n["pain"] <= 10 for n in niggles
+    ):
+        raise HTTPException(status_code=400, detail="Pain is 1 to 10 and needs a body area.")
+    entry = {"legs": legs, "ill": bool(body.get("ill")), "niggles": niggles, "note": str(body.get("note") or "")[:500]}
+    day = season_data.today_local().isoformat()
+    await _season_update(lambda d: d["body_log"].__setitem__(day, entry))
+    return JSONResponse({"ok": True})
+
+
+def _clean_race(body: dict) -> dict:
+    from datetime import date
+    try:
+        race = {
+            "id": str(body.get("id") or uuid4()),
+            "name": str(body["name"]).strip()[:120],
+            "date": date.fromisoformat(str(body["date"])).isoformat(),
+            "priority": str(body.get("priority") or "B").upper(),
+            "location": str(body.get("location") or "").strip()[:120],
+            "notes": str(body.get("notes") or "").strip()[:1000],
+            **{k: float(body[k]) for k in ("run1_km", "bike_km", "run2_km")},
+        }
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="A race needs a name, a date and three distances.")
+    if not race["name"] or race["priority"] not in ("A", "B", "C"):
+        raise HTTPException(status_code=400, detail="A race needs a name and a priority of A, B or C.")
+    if not all(0 < race[k] <= 300 for k in ("run1_km", "bike_km", "run2_km")):
+        raise HTTPException(status_code=400, detail="Distances must be between 0 and 300 km.")
+    return race
+
+
+@app.post("/api/season/race")
+async def api_race_save(request: Request):
+    """Add a race, or update it when an existing id is sent."""
+    _require_session(request)
+    race = _clean_race(await request.json())
+
+    def mutate(d):
+        old = next((r for r in d["races"] if r["id"] == race["id"]), {})
+        d["races"] = [r for r in d["races"] if r["id"] != race["id"]] + [{**old, **race}]
+    await _season_update(mutate)
+    return JSONResponse({"ok": True, "id": race["id"]})
+
+
+@app.delete("/api/season/race/{race_id}")
+async def api_race_delete(request: Request, race_id: str):
+    _require_session(request)
+    await _season_update(lambda d: d.__setitem__("races", [r for r in d["races"] if r["id"] != race_id]))
+    return JSONResponse({"ok": True})
 
 
 # ---------------------------------------------------------------------------

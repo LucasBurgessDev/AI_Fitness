@@ -27,6 +27,10 @@ jobs:
           python -m py_compile adk_cycling/agent.py
           python -m py_compile adk_cycling/profile.py
           python -m py_compile adk_cycling/bq_cache.py
+          python -m py_compile adk_cycling/season_data.py adk_cycling/season_store.py adk_cycling/duathlon.py
+
+      - name: Unit tests
+        run: pip install pytest && python -m pytest -q tests
 
       - name: Compile-check pipeline
         run: |
