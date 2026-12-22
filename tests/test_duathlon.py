@@ -256,3 +256,29 @@ def test_week_days_shows_todays_adjusted_list_not_the_original():
              "status": "pending", "target_duration_min": 40, "description": ""}]
     days = du.week_days(today, plan, [], [], [])  # verdict was rest, so today's list is empty
     assert days[2]["items"] == []
+
+
+def test_one_terrible_night_is_not_averaged_away():
+    # 4 December 2026: 1.6 h of sleep, normal resting heart rate and 7-day HRV.
+    r = du.readiness(stats(sleep_score=18, sleep_total_hr=1.63, body_battery_high=20), None, {}, TODAY)
+    assert r["verdict"] == "rest" and r["advice"].startswith("You only slept 1 h 38 min and your Body Battery only charged to 20.")
+    assert du.readiness(stats(sleep_score=63, sleep_total_hr=5.13, body_battery_high=55), None, {}, TODAY)["verdict"] == "ease"
+
+
+def test_last_nights_hrv_beats_the_weekly_average():
+    names = lambda r: {s["name"]: s for s in r["signals"]}
+    week = names(du.readiness(stats(), None, {}, TODAY))
+    assert week["HRV, last 7 days"]["weight"] == 10 and "HRV" not in week
+    r = du.readiness(stats(hrv_last_night=38), None, {}, TODAY)
+    assert names(r)["HRV"]["value"] == "-24% vs usual" and "HRV is 24% below usual" in r["because"]
+
+
+def test_body_battery_ignored_until_the_night_has_synced():
+    r = du.readiness(stats(sleep_score=None, body_battery_high=20), None, {}, TODAY)
+    assert "Body Battery" not in [s["name"] for s in r["signals"]] and r["verdict"] == "go"
+
+
+def test_body_facts_compare_with_usual():
+    f = {x["label"]: x for x in du.body_facts(stats(sleep_total_hr=5.0, body_battery=40, rhr=57), TODAY)}
+    assert f["Sleep"]["level"] == "bad" and f["Resting"] == {"label": "Resting", "value": "57 bpm", "note": "usual 50", "level": "bad"}
+    assert f["Battery"]["note"] == "from 80" and du.body_facts(stats()[1:], TODAY) == []

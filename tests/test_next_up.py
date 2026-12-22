@@ -3,7 +3,7 @@ import sys
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "adk_cycling"))
-from next_up import clock, evening_starts, next_up  # noqa: E402
+from next_up import bedtime, clock, evening_starts, next_up  # noqa: E402
 
 DAY = datetime(2027, 3, 10)
 ISO = DAY.date().isoformat()
@@ -11,16 +11,16 @@ RUN = {"title": "Easy run", "description": "Easy.", "target_duration_min": 35, "
 
 
 def go(at, sessions=(), extras=(), done=(), acts=(), verdict="go", body=True, race=None, weighed=2, steps=5000,
-       synced=True, skin=0, reminder="21:00", tomorrow=(), **log):
+       synced=True, skin=0, reminder="21:00", tomorrow=(), because="", watch=None, wake="06:30", **log):
     h, m = map(int, at.split(":"))
-    day = {"readiness": {"verdict": verdict, "headline": "Recovery day", "advice": "Walk."}, "sessions": list(sessions),
+    day = {"readiness": {"verdict": verdict, "headline": "Recovery day", "advice": "Walk.", "because": because}, "sessions": list(sessions),
            "extras": list(extras), "done": list(done), "fuel": {"kcal": 2300}, "body": {"legs": 4} if body else None,
            "next_race": race, "week": {"days": [{"date": (DAY + timedelta(days=1)).date().isoformat(), "items": list(tomorrow)}]}}
-    stats = [{"date": ISO, "steps": steps, "step_goal": 7390}] if synced else []
+    stats = [{"date": ISO, "steps": steps, "step_goal": 7390, **(watch or {})}] if synced else []
     if weighed is not None:
         stats.append({"date": (DAY - timedelta(days=weighed)).date().isoformat(), "weight_lbs": 198})
     log = {"morning": True, "evening": False, "food_today": False, "food_yesterday": True, **log}
-    return next_up(DAY.replace(hour=h, minute=m), day, log, stats, list(acts), reminder, skin)
+    return next_up(DAY.replace(hour=h, minute=m), day, log, stats, list(acts), reminder, skin, wake)
 
 
 def keys(*a, **k):
@@ -90,6 +90,25 @@ def test_minutes_are_not_repeated():
 
 def test_steps_stop_at_evening():
     assert keys("20:30", evening=True, food_today=True, race=RACE) == []
+
+
+def test_reasons_come_from_the_data():
+    r = go("08:00", morning=False, because="You only slept 4 h.", race=RACE)["tasks"][0]
+    assert r["why"].startswith("You only slept 4 h. Now add")
+    assert go("10:00", sessions=[RUN], because="You slept 7 h.", race=RACE)["tasks"][0]["why"] == "You slept 7 h. Easy."
+    assert "down to 18" in go("17:30", sessions=[RUN], watch={"body_battery": 18}, race=RACE)["tasks"][0]["why"]
+
+
+def test_nap_and_stress():
+    assert keys("13:00", watch={"sleep_total_hr": 4.6}, race=RACE) == ["nap"]
+    assert keys("16:00", watch={"sleep_total_hr": 4.6}, steps=8000, race=RACE) == []
+
+
+def test_bedtime():
+    assert bedtime(21, "06:30", [7.4, 7, 7]) == "Lights out by 11 pm gives you 7 h 30 min before your 6:30 am check-in."
+    assert bedtime(21, "06:30", [5, 6, 6]).startswith("You've averaged 5 h 40 min over the last 3 nights. Lights out by 10:30 pm")
+    assert "Bed now still gives you about 6 h" in bedtime(0.5, "06:30", [])
+    assert "seven hours" in bedtime(21, None, [])
 
 
 def test_evening_follows_the_reminder():

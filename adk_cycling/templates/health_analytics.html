@@ -256,7 +256,7 @@
   const hrs = v => `${Math.floor(v + 1 / 120)} h ${Math.round(v * 60) % 60} min`, whole = u => v => Math.round(v).toLocaleString() + u;
   const MEASURES = [
     {id: 'sleep', name: 'Sleep', f: 'sleep_total_hr', good: 1, min: 0.4, show: hrs, per: ' a night', draw: renderSleep, why: 'Seven hours or more is the target. Deep and dream sleep do most of the repair.'},
-    {id: 'hrv', name: 'Recovery (HRV)', f: 'hrv_avg', good: 1, min: 4, show: whole(' ms'), draw: renderHrv, why: 'The variation between heartbeats overnight. Lower than your usual means your body is under strain. Shown with your resting heart rate.'},
+    {id: 'hrv', name: 'Recovery (HRV)', f: 'hrv_avg', good: 1, min: 4, show: whole(' ms'), draw: renderHrv, why: 'The variation between heartbeats overnight. Each point is a 7-day average. Lower than your usual means your body is under strain. Shown with your resting heart rate.'},
     {id: 'rhr', name: 'Resting heart rate', f: 'rhr', good: -1, min: 2, show: whole(' bpm'), draw: d => line('rhr', 'Resting heart rate', d.dates, d.rhr, '--watts'), why: 'Falls slowly as you get fitter. A sudden rise often means tiredness, alcohol or a cold coming.'},
     {id: 'bb', name: 'Energy (Body Battery)', f: 'body_battery_high', good: 1, min: 7, show: whole(''), draw: renderBb, why: "Garmin's energy score. The row shows your daily high, out of 100."},
     {id: 'stress', name: 'Stress', f: 'avg_stress', good: -1, min: 5, show: whole(''), draw: renderStress, why: 'Your daily average, out of 100. Under 25 is restful.'},

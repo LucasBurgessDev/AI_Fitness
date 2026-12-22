@@ -25,6 +25,13 @@
   .next-go button { background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 0.88rem; padding: 0.75rem 0.8rem; cursor: pointer; }
   .next-go button:hover { color: var(--text); }
   .next :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .facts { display: block; margin-top: 1.1rem; padding: 0.7rem 0.8rem 0.75rem; background: var(--surface-2); border-radius: 10px; color: var(--text); text-decoration: none; }
+  .facts > b { display: block; font-size: 0.86rem; margin-bottom: 0.45rem; } .facts > b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--v); margin-right: 0.45rem; }
+  .facts > div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
+  .facts span { display: block; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; }
+  .facts strong { display: block; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .facts .warn strong { color: var(--amber); } .facts .bad strong { color: var(--watts); }
+  [data-theme="light"] .facts .warn strong { color: #8A5A00; } [data-theme="light"] .facts .bad strong { color: #C2330B; }
   .next ul { list-style: none; margin-top: 1rem; border-top: 1px solid var(--border); }
   .next li { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.9rem; border-bottom: 1px solid var(--border); }
   .next li > * { padding: 0.7rem 0; } .next li a { flex: 1; color: var(--text); text-decoration: none; } .next li span { color: var(--text-muted); }
@@ -32,14 +39,12 @@
   .next .did { font-size: 0.82rem; color: var(--green); margin-top: 0.7rem; }
 
   /* ── Today strip ── */
-  .now-strip { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border: 1px solid var(--border); border-left: 5px solid var(--v, var(--text-muted)); border-radius: 12px; margin-bottom: 1.25rem; overflow: hidden; }
+  .now-strip { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 1.25rem; overflow: hidden; }
   .now-strip[hidden] { display: none; }
   .now-strip a { padding: 0.8rem 1rem; text-decoration: none; color: var(--text); font-size: 0.92rem; font-weight: 600; line-height: 1.35; min-width: 0; }
   .now-strip a:hover { background: var(--surface-2); }
   .now-strip a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .now-strip span { display: block; font-size: 0.75rem; font-weight: 500; color: var(--text-muted); margin-bottom: 0.1rem; }
-  .now-strip a:first-child b { color: var(--v); }
-  @media (max-width: 640px) { .now-strip { grid-template-columns: 1fr 1fr; } }
 
   /* ── KPI grid ── */
   .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1.25rem; margin-bottom: 1.75rem; }
@@ -719,6 +724,13 @@
       }}));
       kids.push(go);
     }
+    if (N.body) {
+      const a = el('a', '', {className: 'facts', href: '/health'}), grid = el('div', '');
+      a.style.setProperty('--v', {go: 'var(--green)', ease: 'var(--amber)', swap: 'var(--amber)', rest: 'var(--watts)'}[N.body.verdict] || 'var(--text-muted)');
+      grid.append(...N.body.facts.map(f => { const c = el('div', '', {className: f.level}); c.append(el('span', f.label), el('strong', f.value), el('span', f.note)); return c; }));
+      if (N.body.headline) a.append(el('b', N.body.headline));
+      a.append(grid); kids.push(a);
+    }
     const rows = rest.slice(0, 2).map(t => { const li = el('li', ''); li.append(el('a', t.title, {href: t.href}), el('span', '›')); return li; });
     if (N.later && rows.length < 2) { const li = el('li', ''); li.append(el('span', N.later.title), el('span', N.later.when)); rows.push(li); }
     if (rows.length) { const ul = el('ul', ''); ul.append(...rows); kids.push(ul); }
@@ -733,11 +745,7 @@
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const d = await res.json(), n = d.next_race;
     renderNext(d);
-    const todo = [...d.sessions.filter(s => s.status !== 'completed'), ...d.extras].map(s => s.title);
-    const finished = d.done.length || d.sessions.some(s => s.status === 'completed');
     const cells = [
-      ['/checkin', d.body ? 'Today' : 'Before check-in', d.readiness.headline],
-      ['/training', 'Training', todo.length ? todo[0] + (todo.length > 1 ? ` + ${todo.length - 1} more` : '') : finished ? 'Done for today' : 'Rest day'],
       ['/calories', 'Eat today', d.fuel ? d.fuel.kcal.toLocaleString() + ' kcal' : 'Waiting for watch data'],
       ['/season', n ? n.name : 'Next race', n ? (n.days ? `${n.days} day${n.days === 1 ? '' : 's'} to go` : 'Race day') : 'Add your first'],
     ];
@@ -747,7 +755,6 @@
       a.href = href; s.textContent = label; b.textContent = value; a.append(s, b);
       return a;
     }));
-    strip.style.setProperty('--v', {go: 'var(--green)', ease: 'var(--amber)', swap: 'var(--amber)', rest: 'var(--watts)'}[d.readiness.verdict] || 'var(--text-muted)');
     strip.hidden = false;
   }
 

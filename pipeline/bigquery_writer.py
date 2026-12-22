@@ -76,6 +76,8 @@ _STATS_SCHEMA = [
     # Naps (not reflected in the daily user-summary totals)
     bigquery.SchemaField("nap_bb_gain", "INT64"),
     bigquery.SchemaField("nap_count", "INT64"),
+    # hrv_avg is a 7-day average; this is the single night
+    bigquery.SchemaField("hrv_last_night", "FLOAT64"),
 ]
 
 _ACTIVITIES_SCHEMA = [
@@ -196,6 +198,7 @@ _CSV_TO_STATS_COLS = {
     "Overnight Stress Avg": "overnight_stress_avg",
     "Nap Body Battery Gain": "nap_bb_gain",
     "Nap Count": "nap_count",
+    "HRV Last Night": "hrv_last_night",
 }
 
 
@@ -350,7 +353,7 @@ def write_stats_range(
     out = _coerce_float_cols(out, {"weight_lbs", "muscle_mass_lbs", "body_fat_pct", "water_pct",
                                     "sleep_total_hr", "sleep_deep_hr", "sleep_rem_hr",
                                     "sleep_light_hr", "sleep_awake_hr",
-                                    "respiration", "spo2", "vo2_max", "hrv_avg",
+                                    "respiration", "spo2", "vo2_max", "hrv_avg", "hrv_last_night",
                                     "atl", "ctl", "tsb", "tl_aerobic_pct",
                                     "lactate_threshold_pace",
                                     "overnight_hr_avg", "overnight_stress_avg"})
@@ -489,7 +492,7 @@ def write_stats(
     out = _coerce_float_cols(out, {"weight_lbs", "muscle_mass_lbs", "body_fat_pct", "water_pct",
                                     "sleep_total_hr", "sleep_deep_hr", "sleep_rem_hr",
                                     "sleep_light_hr", "sleep_awake_hr",
-                                    "respiration", "spo2", "vo2_max", "hrv_avg",
+                                    "respiration", "spo2", "vo2_max", "hrv_avg", "hrv_last_night",
                                     "atl", "ctl", "tsb", "tl_aerobic_pct",
                                     "lactate_threshold_pace",
                                     "overnight_hr_avg", "overnight_stress_avg"})

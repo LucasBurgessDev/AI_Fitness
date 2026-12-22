@@ -63,7 +63,7 @@ def load_activities(days: int = 84) -> list[dict]:
 def load_stats(days: int = 35) -> list[dict]:
     since = (today_local() - timedelta(days=days)).isoformat()
     return _query(f"""
-        SELECT date, sleep_score, sleep_total_hr, hrv_avg, rhr, body_battery_high,
+        SELECT date, sleep_score, sleep_total_hr, hrv_avg, hrv_last_night, rhr, body_battery, body_battery_high, avg_stress,
                race_5k_secs, race_10k_secs, cals_total, cals_active, weight_lbs, steps, step_goal
         FROM `{PROJECT_ID}.garmin.garmin_stats`
         WHERE date >= '{since}'
@@ -205,7 +205,8 @@ def get_next(email: str) -> dict[str, Any]:
         day, log, skin = day.result(), log.result(), skin.result()
     # get_today has just read these, so they come from the cache.
     return {**day, "next_up": next_up.next_up(now, day, log, load_stats(), load_activities(56),
-                                              reminders.get("evening_checkin_time"), skin)}
+                                              reminders.get("evening_checkin_time"), skin,
+                                              reminders.get("morning_checkin_time") if reminders.get("morning_checkin_enabled") else None)}
 
 
 def get_season() -> dict[str, Any]:
