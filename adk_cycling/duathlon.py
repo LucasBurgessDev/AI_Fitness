@@ -141,13 +141,21 @@ def next_race(today: date, races: list[dict]) -> Optional[dict]:
     return min(upcoming, key=lambda r: r["date"]) if upcoming else None
 
 
+def race_legs(race: dict) -> list[str]:
+    """The legs a race really has, in order. A bike-then-run has no first run and a
+    sportive has no runs; 200 m or less is someone filling in a required box."""
+    return [k for k in ("run1", "bike", "run2") if float(race.get(f"{k}_km") or 0) > 0.2]
+
+
 def phase_for(day: date, races: list[dict], window: tuple[date, date]) -> str:
     """Which block a day falls in. Before the season it counts back from the first
-    race (or 1 May if none is entered). During it, only A and B races get a taper;
-    C races are trained through."""
+    A or B race (or 1 May if none is entered). Only those get a taper; C races are
+    trained through."""
     opens, closes = window
-    dates = sorted(_d(r["date"]) for r in races if opens.year == _d(r["date"]).year)
-    first = dates[0] if dates else opens
+    this_year = [r for r in races if opens.year == _d(r["date"]).year]
+    dates = sorted(_d(r["date"]) for r in this_year)
+    matter = [_d(r["date"]) for r in this_year if r.get("priority", "B") in ("A", "B")]
+    first = min(matter or dates or [opens])
     last = max([closes] + dates)
     if day > last:
         return "off"
@@ -216,23 +224,28 @@ def find_bricks(activities: list[dict]) -> list[dict]:
     return out
 
 
-def stitch_race(activities: list[dict]) -> Optional[dict]:
-    """Rebuild run/T1/bike/T2/run from separately recorded race-day activities, for
-    a watch with no multisport mode. Transitions are the gaps between recordings,
-    so they're only as good as the button presses."""
+def stitch_race(activities: list[dict], legs: Optional[list[str]] = None) -> Optional[dict]:
+    """Rebuild a race from separately recorded race-day activities, for a watch with no
+    multisport mode. `legs` is race_legs(); the default is run, bike, run. Transitions
+    are the gaps between recordings, so they're only as good as the button presses."""
+    legs = legs or ["run1", "bike", "run2"]
     acts = sorted((a for a in activities if _span(a) and sport(a["activity_type"]) in ("run", "ride")),
                   key=lambda a: _span(a)[0])
-    for r1, b, r2 in zip(acts, acts[1:], acts[2:]):
-        if [sport(x["activity_type"]) for x in (r1, b, r2)] != ["run", "ride", "run"]:
+    if len(legs) == 1:  # one leg: the longest effort of the day, not the ride to the start
+        acts = sorted((a for a in acts if sport(a["activity_type"]) == ("ride" if legs[0] == "bike" else "run")),
+                      key=lambda a: -(a.get("duration_s") or 0))[:1]
+    for i in range(len(acts) - len(legs) + 1):
+        window = acts[i:i + len(legs)]
+        if [sport(a["activity_type"]) for a in window] != ["ride" if k == "bike" else "run" for k in legs]:
             continue
-        t1 = (_span(b)[0] - _span(r1)[1]).total_seconds()
-        t2 = (_span(r2)[0] - _span(b)[1]).total_seconds()
-        if t1 > 1200 or t2 > 1200:
+        gaps = [(_span(b)[0] - _span(a)[1]).total_seconds() for a, b in zip(window, window[1:])]
+        if any(g > 1200 for g in gaps):
             continue
-        legs = {"run1_s": r1["duration_s"], "t1_s": max(t1, 0), "bike_s": b["duration_s"],
-                "t2_s": max(t2, 0), "run2_s": r2["duration_s"]}
-        legs = {k: round(v) for k, v in legs.items()}
-        return {**legs, "total_s": sum(legs.values())}
+        out = dict.fromkeys(("run1_s", "t1_s", "bike_s", "t2_s", "run2_s"), 0)
+        out.update({f"{k}_s": round(a["duration_s"]) for k, a in zip(legs, window)})
+        # The gap after the first run is T1; the one after the bike is T2.
+        out.update({"t1_s" if k == "run1" else "t2_s": round(max(g, 0)) for k, g in zip(legs, gaps)})
+        return {**out, "total_s": sum(out.values())}
     return None
 
 
@@ -242,6 +255,7 @@ RUN1_FACTOR = 1.04  # ASSUMPTION: first run is held back slightly vs a standalon
 RUN2_FACTOR = 1.10  # ASSUMPTION: typical slowdown running off the bike
 T1_S, T2_S = 90, 75  # ASSUMPTION: novice transitions
 SPREAD = 0.06
+BIKE_FADE_FROM_KM, BIKE_FADE = 40, 0.06  # ASSUMPTION: long rides are slower than the short ones they're judged by
 
 
 def pace_s_per_km(a: dict) -> Optional[float]:
@@ -282,33 +296,35 @@ def bike_reference(rides: list[dict]) -> Optional[dict]:
 
 
 def estimate(race: dict, run_ref: Optional[dict], bike_ref: Optional[dict]) -> Optional[dict]:
-    if not run_ref or not bike_ref:
+    has = race_legs(race)
+    if not has or ("bike" in has and not bike_ref) or (has != ["bike"] and not run_ref):
         return None
-    r1, bk, r2 = float(race["run1_km"]), float(race["bike_km"]), float(race["run2_km"])
+    r1, bk, r2 = (float(race[f"{k}_km"]) if k in has else 0.0 for k in ("run1", "bike", "run2"))
+    run = lambda km: riegel(run_ref["km"], run_ref["secs"], km) if km else 0.0
     legs = {
-        "run1_s": riegel(run_ref["km"], run_ref["secs"], r1) * RUN1_FACTOR,
-        "t1_s": T1_S,
-        "bike_s": bk / bike_ref["kmh"] * 3600,
-        "t2_s": T2_S,
-        "run2_s": riegel(run_ref["km"], run_ref["secs"], r2) * RUN2_FACTOR,
+        "run1_s": run(r1) * RUN1_FACTOR,
+        "t1_s": T1_S if r1 and bk else 0,
+        "bike_s": bk / bike_ref["kmh"] * 3600 * max(bk / BIKE_FADE_FROM_KM, 1) ** BIKE_FADE if bk else 0.0,
+        "t2_s": T2_S if bk and r2 else 0,
+        "run2_s": run(r2) * (RUN2_FACTOR if bk else 1),
     }
     total = sum(legs.values())
     gains = {
         "Run 5% faster": (legs["run1_s"] + legs["run2_s"]) * 0.05,
         "Ride 5% faster": legs["bike_s"] * (1 - 1 / 1.05),
-        "Fade less on run 2": legs["run2_s"] * (1 - 1.05 / RUN2_FACTOR),
-        "Halve your transitions": (T1_S + T2_S) / 2,
+        "Fade less on the run after the bike": legs["run2_s"] * (1 - 1.05 / RUN2_FACTOR) if bk else 0,
+        "Halve your transitions": (legs["t1_s"] + legs["t2_s"]) / 2,
     }
     return {
         **{k: round(v) for k, v in legs.items()},
         "total_s": round(total),
         "low_s": round(total * (1 - SPREAD)),
         "high_s": round(total * (1 + SPREAD)),
-        "run1_pace_s": round(legs["run1_s"] / r1),
-        "run2_pace_s": round(legs["run2_s"] / r2),
-        "bike_kmh": bike_ref["kmh"],
-        "gains": sorted(({"label": k, "secs": round(v)} for k, v in gains.items()), key=lambda g: -g["secs"]),
-        "basis": f"{run_ref['source']} and {bike_ref['source']}",
+        "run1_pace_s": round(legs["run1_s"] / r1) if r1 else None,
+        "run2_pace_s": round(legs["run2_s"] / r2) if r2 else None,
+        "bike_kmh": bike_ref["kmh"] if bk else None,
+        "gains": sorted(({"label": k, "secs": round(v)} for k, v in gains.items() if round(v)), key=lambda g: -g["secs"]),
+        "basis": " and ".join(ref["source"] for ref, used in ((run_ref, r1 or r2), (bike_ref, bk)) if used),
     }
 
 
@@ -319,18 +335,22 @@ def race_gates(race: dict, activities: list[dict], today: date) -> list[dict]:
     rides = [a for a in recent if sport(a["activity_type"]) == "ride"]
     longest_run = max((a.get("distance_m") or 0 for a in runs), default=0) / 1000
     longest_ride = max((a.get("distance_m") or 0 for a in rides), default=0) / 1000
-    run_total = float(race["run1_km"]) + float(race["run2_km"])
+    has = race_legs(race)
+    run_total = sum(float(race[f"{k}_km"]) for k in has if k != "bike")
     n_bricks = len(find_bricks(recent))
     weeks = len({_d(a["date"]).isocalendar()[:2] for a in recent
                  if (today - _d(a["date"])).days < 28})
-    return [
-        {"label": "Run the combined distance in one go", "have": f"{longest_run:.1f} km",
-         "need": f"{run_total:g} km", "pct": _pct(longest_run, run_total)},
-        {"label": "Ride the bike leg", "have": f"{longest_ride:.0f} km",
-         "need": f"{float(race['bike_km']):g} km", "pct": _pct(longest_ride, float(race["bike_km"]))},
-        {"label": "Bricks in the last 8 weeks", "have": str(n_bricks), "need": "4", "pct": _pct(n_bricks, 4)},
+    both = "run1" in has and "run2" in has
+    gates = [
+        {"label": "Run the combined distance in one go" if both else "Run the distance", "have": f"{longest_run:.1f} km",
+         "need": f"{run_total:g} km", "pct": _pct(longest_run, run_total)} if run_total else None,
+        {"label": "Ride the bike leg" if run_total else "Ride the distance", "have": f"{longest_ride:.0f} km",
+         "need": f"{float(race['bike_km']):g} km", "pct": _pct(longest_ride, float(race["bike_km"]))} if "bike" in has else None,
+        {"label": "Bricks in the last 8 weeks", "have": str(n_bricks), "need": "4", "pct": _pct(n_bricks, 4)}
+        if "bike" in has and run_total else None,
         {"label": "Weeks active in the last 4", "have": str(min(weeks, 4)), "need": "4", "pct": _pct(weeks, 4)},
     ]
+    return [g for g in gates if g]
 
 
 def _pct(have: float, need: float) -> int:

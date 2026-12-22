@@ -128,6 +128,7 @@
       <option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option><option value="365">Last year</option>
     </select></div>
   <div class="chart-card" style="margin-bottom:1rem"><div id="mood-summary-inner" class="sub">Loading…</div></div>
+  <section class="card"><h2>What goes with a good night</h2><div id="patterns" class="sub">Looking through your check-ins…</div></section>
   <section class="card"><h2>Things you were thankful for</h2><div id="grateful" class="sub">Loading…</div></section>
   <div class="chart-grid">
     <div class="chart-card"><div class="chart-title">Mood</div><div class="chart-wrap"><div class="loading-state" id="load-mood"><div class="spinner"></div></div><canvas id="chart-mood"></canvas></div></div>
@@ -140,6 +141,15 @@
 {% block page_script %}
 <script>
   const charts = {};
+
+  api('/api/patterns').then(P => {
+    $('patterns').className = '';
+    $('patterns').innerHTML = P.habits.map(h => `<div class="row"><div>${esc(h.label)}<small>${
+      h.state === 'link' ? h.links.map(l => `${esc(l.text[0].toUpperCase() + l.text.slice(1))} than on other days, over ${l.days} nights.${l.note ? ' ' + esc(l.note) : ''}`).join('<br>')
+      : h.state === 'none' ? 'No clear difference to your sleep, heart rate, Body Battery or morning mood.'
+      : `Needs about ${h.need} more evening check-ins to tell.`}</small></div></div>`).join('')
+      + `<p class="sub" style="margin-top:0.6rem">From ${P.evenings} evening check-ins over the past year, each compared with the fortnight around it. These are links, not proof of cause.</p>`;
+  }).catch(e => { $('patterns').textContent = e.message; });
 
   function cssVar(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();

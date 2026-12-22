@@ -17,6 +17,7 @@ import season_store
 
 LOGGER = logging.getLogger(__name__)
 PROJECT_ID = os.environ.get("PROJECT_ID", "health-data-482722")
+FULL_DAY_KCAL = 1200
 
 
 def now_local() -> datetime:
@@ -72,6 +73,19 @@ def load_stats(days: int = 35) -> list[dict]:
     """)
 
 
+def food_days() -> str:
+    """One row per day of food, as SQL. What was typed in here wins; otherwise what
+    MyFitnessPal passed to Garmin. `logged` is whether the day looks finished: a day
+    that only has breakfast in it so far shouldn't count."""
+    g = f"{PROJECT_ID}.garmin"
+    return f"""(
+        SELECT date, COALESCE(e.calories_eaten, f.calories) AS calories_eaten, e.sugar_g,
+               COALESCE(e.protein_g, IF(e.calories_eaten IS NULL, f.protein_g, NULL)) AS protein_g, e.notes,
+               e.calories_eaten IS NULL AND f.calories IS NOT NULL AS from_garmin,
+               e.calories_eaten IS NOT NULL OR IFNULL(f.calories, 0) >= {FULL_DAY_KCAL} AS logged
+        FROM `{g}.calorie_entries` e FULL JOIN `{g}.garmin_food` f USING (date))"""
+
+
 def _plan() -> dict:
     """The Garmin (or custom) plan with statuses as last computed. Never fatal: these
     pages are still useful without a plan."""
@@ -90,11 +104,12 @@ def _optional_rows(table: str, column: str) -> list[dict]:
     """Self-logged data. The table may not exist yet, and one missing card
     shouldn't take the whole page down."""
     since = (today_local() - timedelta(days=8)).isoformat()
-    order = "updated_at" if table == "calorie_entries" else "submitted_at"
     try:
+        if table == "food":
+            return _query(f"SELECT date, {column} FROM {food_days()} WHERE date >= '{since}' AND logged")
         return _query(f"""
             SELECT date, {column} FROM `{PROJECT_ID}.garmin.{table}` WHERE date >= '{since}'
-            QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY {order} DESC) = 1
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY submitted_at DESC) = 1
         """)
     except Exception as exc:
         LOGGER.warning("%s unavailable: %s", table, exc)
@@ -155,7 +170,7 @@ def get_today() -> dict[str, Any]:
                                               planned + extras)},
         "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight),
         "weight": weight,
-        "basics": du.health_basics(stats, acts, _optional_rows("calorie_entries", "protein_g"),
+        "basics": du.health_basics(stats, acts, _optional_rows("food", "protein_g"),
                                    _optional_rows("evening_checkin", "alcohol_drinks"), kg, today),
         "next_race": {**race, "days": (date.fromisoformat(race["date"]) - today).days} if race else None,
         "season_opens_in": max((window[0] - today).days, 0),
@@ -174,8 +189,8 @@ def _logged(today: date) -> dict[str, bool]:
         SELECT
           EXISTS(SELECT 1 FROM `{g}.morning_checkin` WHERE date = '{iso}' AND source = 'app') AS morning,
           EXISTS(SELECT 1 FROM `{g}.evening_checkin` WHERE date = '{iso}' AND source = 'app') AS evening,
-          EXISTS(SELECT 1 FROM `{g}.calorie_entries` WHERE date = '{iso}' AND calories_eaten IS NOT NULL) AS food_today,
-          EXISTS(SELECT 1 FROM `{g}.calorie_entries` WHERE date = '{before}' AND calories_eaten IS NOT NULL) AS food_yesterday
+          EXISTS(SELECT 1 FROM {food_days()} WHERE date = '{iso}' AND logged) AS food_today,
+          EXISTS(SELECT 1 FROM {food_days()} WHERE date = '{before}' AND logged) AS food_yesterday
     """).result()))
     return dict(row.items())
 
@@ -204,7 +219,7 @@ def get_next(email: str) -> dict[str, Any]:
         day, log, skin = pool.submit(get_today), pool.submit(_logged, now.date()), pool.submit(_skin_due, email, reminders)
         day, log, skin = day.result(), log.result(), skin.result()
     # get_today has just read these, so they come from the cache.
-    return {**day, "next_up": next_up.next_up(now, day, log, load_stats(), load_activities(56),
+    return {**day, "log": log, "next_up": next_up.next_up(now, day, log, load_stats(), load_activities(56),
                                               reminders.get("evening_checkin_time"), skin,
                                               reminders.get("morning_checkin_time") if reminders.get("morning_checkin_enabled") else None)}
 
@@ -221,12 +236,12 @@ def get_season() -> dict[str, Any]:
     out = []
     for r in races:
         rd = date.fromisoformat(r["date"])
-        item = {**r, "days": (rd - today).days}
+        item = {**r, "days": (rd - today).days, "legs": du.race_legs(r)}
         if rd >= today:
             item["estimate"] = du.estimate(r, run_ref, bike_ref)
             item["gates"] = du.race_gates(r, acts, today)
         if rd <= today:
-            item["result"] = du.stitch_race([a for a in acts if str(a["date"])[:10] == r["date"]]) or r.get("result")
+            item["result"] = du.stitch_race([a for a in acts if str(a["date"])[:10] == r["date"]], item["legs"]) or r.get("result")
         out.append(item)
     return {
         "today": today.isoformat(), "window": [d.isoformat() for d in window],
@@ -320,6 +335,50 @@ def get_mind() -> dict[str, Any]:
     }
 
 
+def _checkins(table: str, columns: str, since: str) -> list[dict]:
+    return _query(f"""
+        SELECT date, {columns} FROM `{PROJECT_ID}.garmin.{table}` WHERE date >= '{since}'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY submitted_at DESC) = 1
+    """)
+
+
+def get_review(week: str = "") -> dict[str, Any]:
+    """The week in review. `week` is any day in the week wanted; default is the latest."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import review
+    today, latest = today_local(), review.week_of(today_local())
+    monday = latest
+    if week:
+        d = date.fromisoformat(week)
+        monday = min(max(d - timedelta(days=d.weekday()), latest - timedelta(weeks=26)), latest)
+    days = (today - monday).days + 35
+    since = (today - timedelta(days=days)).isoformat()
+    with ThreadPoolExecutor(5) as pool:
+        jobs = {
+            "acts": pool.submit(load_activities, days), "stats": pool.submit(load_stats, days),
+            "food": pool.submit(_query, f"SELECT date, calories_eaten, protein_g FROM {food_days()} WHERE date >= '{since}' AND logged"),
+            "mornings": pool.submit(_checkins, "morning_checkin", "mood_score", since),
+            "evenings": pool.submit(_checkins, "evening_checkin", "mood_score, alcohol_drinks", since),
+        }
+        data = {k: j.result() for k, j in jobs.items()}
+    r = review.build(monday, today, _target_weight_kg(), **data)
+    return {**r, "older": (monday - timedelta(days=7)).isoformat() if monday > latest - timedelta(weeks=26) else None,
+            "newer": (monday + timedelta(days=7)).isoformat() if monday < latest else None}
+
+
+def get_patterns() -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    import patterns
+    since = (today_local() - timedelta(days=365)).isoformat()
+    with ThreadPoolExecutor(4) as pool:
+        jobs = [pool.submit(_checkins, "evening_checkin", "alcohol_drinks, worked_late, chocolate", since),
+                pool.submit(load_stats, 365), pool.submit(_checkins, "morning_checkin", "mood_score", since),
+                pool.submit(load_activities, 365)]
+        return patterns.find(*(j.result() for j in jobs))
+
+
 def get_achievements() -> dict[str, Any]:
     """Every achievement, from the whole history."""
     from concurrent.futures import ThreadPoolExecutor
@@ -341,7 +400,7 @@ def get_achievements() -> dict[str, Any]:
             QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1""")
         checkins = pool.submit(rows, f"""
             SELECT date FROM `{g}.morning_checkin` UNION DISTINCT SELECT date FROM `{g}.evening_checkin`""")
-        food = pool.submit(rows, f"SELECT date FROM `{g}.calorie_entries` WHERE calories_eaten IS NOT NULL")
+        food = pool.submit(rows, f"SELECT date FROM {food_days()} WHERE logged")
         # The sync just after midnight on a Monday can still be finishing off last week.
         weeks = pool.submit(rows, f"""
             SELECT JSON_VALUE(context, '$.key') AS key, DATE(TIMESTAMP_SUB(timestamp, INTERVAL 3 HOUR)) AS date

@@ -161,6 +161,14 @@ def main() -> None:
 
     circuit_breaker.record_success()
 
+    # After the others, so it reuses their refreshed login. Nice to have, never fatal.
+    if project_id:
+        try:
+            food = subprocess.run(["python", "garmin_food_daily.py"], capture_output=True, text=True, timeout=120)
+            LOGGER.info("garmin_food rc=%d\n%s", food.returncode, (food.stdout + food.stderr)[-4000:])
+        except Exception as food_err:
+            LOGGER.warning("Garmin food sync failed (non-fatal): %s", food_err)
+
     # Confirm CSVs exist
     list_dir(save_path)
     csvs = list(save_path.glob("*.csv"))
