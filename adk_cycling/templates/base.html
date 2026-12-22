@@ -199,7 +199,8 @@
       max-width: 480px;
       margin: 0 auto;
     }
-    .bottom-nav a {
+    .bottom-nav button { background: none; border: 0; font-family: inherit; cursor: pointer; }
+    .bottom-nav a, .bottom-nav button {
       flex: 1;
       display: flex;
       flex-direction: column;
@@ -244,7 +245,12 @@
     [data-theme="light"] .bottom-nav a.active .bn-icon { color: var(--accent); }
     [data-theme="light"] .bottom-nav a:hover .bn-icon { color: var(--text); }
     .bottom-nav a:hover { color: var(--text); }
-    .bottom-nav a.active { color: var(--accent); background: transparent; }
+    .bottom-nav a.active, .bottom-nav button.active { color: var(--accent); background: transparent; }
+    .more-sheet { display: grid; width: 100%; grid-template-columns: repeat(3, 1fr); max-width: 480px; margin: 0 auto; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+    .more-sheet[hidden] { display: none; }
+    .more-sheet a { min-height: 60px; }
+    .bottom-nav { flex-direction: column; }
+    .bottom-nav-inner { width: 100%; }
     .bottom-nav-spacer { display: none; }
 
     @media (max-width: 640px) {
@@ -301,9 +307,12 @@
       <span class="hdr-brand-name">Health Coach</span>
     </a>
     <nav class="hdr-nav">
+      <a href="/today" class="{{ 'active' if request.url.path == '/today' else '' }}">Today</a>
+      <a href="/season" class="{{ 'active' if request.url.path == '/season' else '' }}">Season</a>
       <a href="/goals" class="{{ 'active' if request.url.path == '/goals' else '' }}">Goals</a>
       <a href="/training" class="{{ 'active' if request.url.path == '/training' else '' }}">Training</a>
       <a href="/cycling" class="{{ 'active' if request.url.path == '/cycling' else '' }}">Cycling</a>
+      <a href="/running" class="{{ 'active' if request.url.path == '/running' else '' }}">Running</a>
       <a href="/plan" class="{{ 'active' if request.url.path == '/plan' else '' }}">Plan</a>
       <a href="/health" class="{{ 'active' if request.url.path == '/health' else '' }}">Health</a>
       <a href="/checkin" class="{{ 'active' if request.url.path == '/checkin' else '' }}">Check-in</a>
@@ -322,34 +331,23 @@
   {% block content %}{% endblock %}
 
   <nav class="bottom-nav">
+    {% set path = request.url.path %}
+    <div class="more-sheet" id="more-sheet" hidden>
+      {% for href, icon, label in [
+        ('/plan', '🎯', 'Plan'), ('/running', '🏃', 'Running'), ('/cycling', '🚴', 'Cycling'),
+        ('/training', '📈', 'Training'), ('/health', '♥', 'Health'), ('/goals', '⊙', 'Goals'),
+        ('/checkin', '✓', 'Check-in'), ('/skin', '🩹', 'Skin'), ('/settings', '⚙', 'Settings'),
+      ] %}
+      <a href="{{ href }}" class="{{ 'active' if path.startswith(href) else '' }}"><span class="bn-icon">{{ icon }}</span>{{ label }}</a>
+      {% endfor %}
+    </div>
     <div class="bottom-nav-inner">
-      <a href="/goals" class="{{ 'active' if request.url.path == '/goals' else '' }}">
-        <span class="bn-icon">⊙</span>Goals
-      </a>
-      <a href="/health" class="{{ 'active' if request.url.path == '/health' else '' }}">
-        <span class="bn-icon">♥</span>Health
-      </a>
-      <a href="/cycling" class="{{ 'active' if request.url.path == '/cycling' else '' }}">
-        <span class="bn-icon">🚴</span>Cycling
-      </a>
-      <a href="/plan" class="{{ 'active' if request.url.path == '/plan' else '' }}">
-        <span class="bn-icon">🎯</span>Plan
-      </a>
-      <a href="/checkin" class="{{ 'active' if request.url.path == '/checkin' else '' }}">
-        <span class="bn-icon">✓</span>Check-in
-      </a>
-      <a href="/calories" class="{{ 'active' if request.url.path == '/calories' else '' }}">
-        <span class="bn-icon">🍽</span>Calories
-      </a>
-      <a href="/skin" class="{{ 'active' if request.url.path.startswith('/skin') else '' }}">
-        <span class="bn-icon">🩹</span>Skin
-      </a>
-      <a href="/chat" class="{{ 'active' if request.url.path == '/chat' else '' }}">
-        <span class="bn-icon">💬</span>Chat
-      </a>
-      <a href="/settings" class="{{ 'active' if request.url.path == '/settings' else '' }}">
-        <span class="bn-icon">⚙</span>Settings
-      </a>
+      {% set main = [('/today', '☀', 'Today'), ('/season', '🏁', 'Season'), ('/calories', '🍽', 'Food'), ('/chat', '💬', 'Coach')] %}
+      {% for href, icon, label in main %}
+      <a href="{{ href }}" class="{{ 'active' if path == href else '' }}"><span class="bn-icon">{{ icon }}</span>{{ label }}</a>
+      {% endfor %}
+      <button type="button" id="more-btn" aria-expanded="false" aria-controls="more-sheet"
+        class="{{ 'active' if path not in ['/today', '/season', '/calories', '/chat'] else '' }}"><span class="bn-icon">☰</span>More</button>
     </div>
   </nav>
   <div class="bottom-nav-spacer"></div>
@@ -367,6 +365,14 @@
       if (document.readyState === 'complete') { hideSplash(); }
       else { window.addEventListener('load', hideSplash); }
     })();
+  </script>
+
+  <script>
+    document.getElementById('more-btn').addEventListener('click', function() {
+      var sheet = document.getElementById('more-sheet');
+      sheet.hidden = !sheet.hidden;
+      this.setAttribute('aria-expanded', String(!sheet.hidden));
+    });
   </script>
 
   <script>

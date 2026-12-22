@@ -69,6 +69,30 @@ def _session_date(task: dict) -> Optional[str]:
     return scheduled[:10] or None
 
 
+def _task_discipline(task: dict, plan_discipline: str) -> str:
+    """Sport of one task. Multisport plans mix sports, so the plan-level sport is
+    only a fallback. Garmin's field name here is undocumented: check the shapes
+    its workout API uses elsewhere and fall back rather than guess."""
+    tw = task.get("taskWorkout") or {}
+    for src in (tw, task):
+        for key in ("sportType", "sport", "activityType"):
+            v = src.get(key)
+            if isinstance(v, dict):
+                v = v.get("sportTypeKey") or v.get("typeKey")
+            if not isinstance(v, str):
+                continue
+            v = v.lower()
+            if "run" in v:
+                return "running"
+            if "cycl" in v or "bik" in v:
+                return "cycling"
+            if "swim" in v:
+                return "swimming"
+            if "strength" in v:
+                return "strength"
+    return plan_discipline
+
+
 def _equipment_hint(session_type: str, equipment_text: str) -> str:
     """Mirrors plan_generator._build_session's equipment heuristic. Duplicated
     rather than imported — that function is private and does a lot more than
@@ -98,6 +122,8 @@ def _translate_task(task: dict, discipline: str, equipment_text: str) -> Optiona
 
     if is_rest:
         session_type = "rest"
+    elif discipline in ("swimming", "strength"):
+        session_type = "cross_train"
     elif discipline == "running":
         session_type = _RUNNING_PHRASE_MAP.get(phrase, _DEFAULT_RUNNING_SESSION_TYPE)
     else:
@@ -106,6 +132,9 @@ def _translate_task(task: dict, discipline: str, equipment_text: str) -> Optiona
     title, description = plan_generator.PLAIN_LABELS.get(
         session_type, (session_type.replace("_", " ").title(), ""),
     )
+
+    if session_type == "cross_train":
+        title = "Swim (optional — not needed for duathlon)" if discipline == "swimming" else "Strength session"
 
     duration_s = tw.get("estimatedDurationInSecs")
     target_duration_min = round(duration_s / 60) if duration_s else None
@@ -124,11 +153,13 @@ def _translate_task(task: dict, discipline: str, equipment_text: str) -> Optiona
         "week_number": task.get("weekId") or 0,
         "phase": "garmin_coach",
         "session_type": session_type,
+        # Explicit because "intervals" is used for both sports.
+        "discipline": discipline,
         "title": title,
         "description": description,
         "target_duration_min": target_duration_min,
         "target_load": None,  # Garmin doesn't expose a TSS-equivalent here
-        "equipment_hint": _equipment_hint(session_type, equipment_text),
+        "equipment_hint": "" if session_type == "cross_train" else _equipment_hint(session_type, equipment_text),
         "status": "pending",
         "matched_activity_id": None,
         "calendar_event_id": None,
@@ -161,7 +192,10 @@ def sync_from_garmin() -> dict[str, Any]:
     current = plan_store.load()
     is_garmin_plan_already = (current.get("goal") or {}).get("goal_type") == "garmin_coach"
 
-    training_plan = (raw or {}).get("training_plan")
+    training_plans = [p for p in ((raw or {}).get("training_plans") or []) if p]
+    if not training_plans and (raw or {}).get("training_plan"):
+        training_plans = [raw["training_plan"]]  # blob from an older pipeline
+    training_plan = training_plans[0] if training_plans else None
     if not training_plan:
         # No Garmin plan synced yet (or none active on the account). If a Garmin
         # plan was previously active, mark it inactive rather than silently
@@ -172,8 +206,7 @@ def sync_from_garmin() -> dict[str, Any]:
             return updated
         return current
 
-    task_list = training_plan.get("taskList") or []
-    if not task_list:
+    if not any(tp.get("taskList") for tp in training_plans):
         return current
 
     import profile as profile_store
@@ -181,33 +214,46 @@ def sync_from_garmin() -> dict[str, Any]:
     equipment_text = p.get("equipment", "")
 
     goal = _plan_goal(training_plan)
-    discipline = goal["discipline"]
+    if len(training_plans) > 1:
+        goal["raw_text"] = " + ".join(tp.get("name") or "Garmin Coach Plan" for tp in training_plans)
 
-    fresh_sessions = [
-        s for s in (
-            _translate_task(t, discipline, equipment_text) for t in task_list
-        ) if s is not None
-    ]
-    if not fresh_sessions:
+    # One day can hold several sessions (two plans, or a multisport plan). The first
+    # keeps the original garmin-<plan>-<date> id so already-saved sessions still match.
+    fresh_by_id: dict[str, dict] = {}
+    for tp in training_plans:
+        plan_discipline = _plan_goal(tp)["discipline"]
+        for task in tp.get("taskList") or []:
+            s = _translate_task(task, _task_discipline(task, plan_discipline), equipment_text)
+            if s is None:
+                continue
+            base_id, n = s["id"], 2
+            while s["id"] in fresh_by_id:
+                s["id"] = f"{base_id}-{n}"
+                n += 1
+            fresh_by_id[s["id"]] = s
+    if not fresh_by_id:
         return current
-    fresh_by_date = {s["date"]: s for s in fresh_sessions}
 
-    existing_by_date = (
-        {s["date"]: s for s in (current.get("sessions") or [])}
+    # One plan's rest day doesn't cancel the other plan's session.
+    active_dates = {s["date"] for s in fresh_by_id.values() if s["session_type"] != "rest"}
+    fresh_by_id = {
+        k: s for k, s in fresh_by_id.items()
+        if s["session_type"] != "rest" or s["date"] not in active_dates
+    }
+
+    existing_by_id = (
+        {s["id"]: s for s in (current.get("sessions") or [])}
         if is_garmin_plan_already else {}
     )
 
-    merged: dict[str, dict] = {}
-    for d, fresh in fresh_by_date.items():
-        local = existing_by_date.get(d)
-        # A date whose local session is already resolved (completed/skipped/
-        # manually adjusted) is left untouched — mirrors the "manual completions
-        # are left untouched" rule plan_progress._match_sessions already
-        # documents. Only "pending" or missing dates pick up the fresh
-        # translation, so Garmin adjusting an upcoming session is reflected,
-        # but history is never clobbered.
-        merged[d] = local if (local and local.get("status") != "pending") else fresh
-    merged_sessions = [merged[d] for d in sorted(merged)]
+    merged_sessions = []
+    for sid, fresh in fresh_by_id.items():
+        local = existing_by_id.get(sid)
+        # Already-resolved sessions (completed/skipped/manually adjusted) are left
+        # untouched; only pending or new ones pick up the fresh translation, so
+        # Garmin adjusting an upcoming session shows up but history is never clobbered.
+        merged_sessions.append(local if (local and local.get("status") != "pending") else fresh)
+    merged_sessions.sort(key=lambda s: s["date"])
 
     if is_garmin_plan_already and current.get("baseline", {}).get("captured_on"):
         baseline = current["baseline"]

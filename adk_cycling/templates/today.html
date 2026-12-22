@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Today · Health Coach{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}
+<style>
+  .verdict { border-left: 5px solid var(--v); }
+  .verdict h1 { color: var(--v); font-size: 1.7rem; }
+  .v-go { --v: var(--green); } .v-ease, .v-swap { --v: var(--amber); } .v-rest { --v: var(--watts); } .v-unknown { --v: var(--text-muted); }
+  .signals { display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; margin-top: 0.9rem; font-size: 0.83rem; }
+  .signals span { color: var(--text-muted); }
+  .picks { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.5rem 0 1rem; }
+  .pick { flex: 1; min-width: 58px; min-height: 44px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 0.85rem; cursor: pointer; }
+  .pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .niggle { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .niggle select { flex: 1; min-width: 0; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.55rem; font-size: 1rem; font-family: inherit; }
+  .macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; margin: 0.8rem 0; }
+  .macros b { display: block; font-size: 1.4rem; } .macros span { font-size: 0.8rem; color: var(--text-muted); }
+  .tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 0.7rem; font-size: 0.8rem; color: var(--text-muted); }
+  .tally b { display: block; color: var(--text); font-size: 1.15rem; }
+</style>{% endblock %}
+{% block content %}<main class="page"><div id="root" class="sub">Loading today…</div></main>{% endblock %}
+{% block page_script %}
+<script>
+  const LEGS = ['Wrecked', 'Heavy', 'Okay', 'Good', 'Springy'];
+  let D, legs = null, ill = false, niggles = [], editing = false;
+
+  function sessionsHtml() {
+    const plan = D.sessions.map(s => `<div class="row s-${s.sport}"><div><span class="dot"></span>${esc(s.title)}${s.status === 'completed' ? ' ✓' : ''}
+      <small>${esc(s.description)}${s.note ? '<br>' + esc(s.note) : ''}</small></div><span class="num">${s.target_duration_min ? s.target_duration_min + ' min' : ''}</span></div>`);
+    const extra = D.extras.map(s => `<div class="row s-${s.kind}"><div><span class="dot"></span>${esc(s.title)}
+      <small>${esc(s.how)}</small></div><span class="num">${s.minutes} min</span></div>`);
+    const done = D.sessions.length ? [] : D.done.map(s => `<div class="row s-${s.sport}"><div><span class="dot"></span>${esc(s.title)} ✓</div>
+      <span class="num">${s.km ? s.km + ' km' : s.minutes + ' min'}</span></div>`);
+    const all = [...plan, ...done, ...extra];
+    return all.length ? all.join('') : '<p class="sub">Nothing planned. Rest counts as training.</p>';
+  }
+
+  function bodyHtml() {
+    if (D.body && !editing) {
+      const n = D.body.niggles.map(x => `${x.area} ${x.pain}/10`).join(', ');
+      return `<div class="row"><div>Legs ${LEGS[D.body.legs - 1].toLowerCase()}${D.body.ill ? ', feeling ill' : ''}<small>${n ? 'Pain: ' + esc(n) : 'No pain logged'}</small></div>
+        <button class="btn-quiet" id="edit-body">Change</button></div>`;
+    }
+    return `<div class="sub" id="legs-l">How do your legs feel?</div>
+      <div class="picks" role="group" aria-labelledby="legs-l">${LEGS.map((l, i) => `<button class="pick" data-legs="${i + 1}" aria-pressed="${legs === i + 1}">${l}</button>`).join('')}</div>
+      ${niggles.map((n, i) => `<div class="niggle">
+        <select data-area="${i}" aria-label="Where it hurts">${D.body_areas.map(a => `<option ${a === n.area ? 'selected' : ''}>${a}</option>`).join('')}</select>
+        <select data-pain="${i}" aria-label="Pain out of 10">${[1,2,3,4,5,6,7,8,9,10].map(p => `<option value="${p}" ${p === n.pain ? 'selected' : ''}>${p}/10</option>`).join('')}</select>
+        <button class="btn-quiet" data-del="${i}" aria-label="Remove">✕</button></div>`).join('')}
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+        <button class="btn-quiet" id="add-n">Something hurts</button>
+        <button class="btn-quiet pick" style="flex:0 1 auto;min-height:0" id="ill" aria-pressed="${ill}">I'm ill</button>
+        <button class="btn" id="save-body" style="margin-left:auto" ${legs ? '' : 'disabled'}>Save</button></div>
+      <div class="err" id="body-err" role="alert"></div>`;
+  }
+
+  function fuelHtml() {
+    const f = D.fuel;
+    if (!f) return `<p class="sub">Your food target appears after five full days of watch data.</p>`;
+    return `<div class="macros"><div><b class="num">${f.kcal.toLocaleString()}</b><span>kcal</span></div>
+      <div><b class="num">${f.carbs_g} g</b><span>carbs</span></div><div><b class="num">${f.protein_g} g</b><span>protein</span></div></div>
+      <p class="sub">${esc(f.why)} That's ${f.everyday_kcal.toLocaleString()} for a normal day${f.session_kcal ? `, plus ${f.session_kcal} for training` : ''}${f.deficit_kcal ? `, minus ${f.deficit_kcal}` : ''}.
+      <a href="/calories" style="color:var(--accent)">Log food</a></p>`;
+  }
+
+  function weightHtml() {
+    const w = D.weight;
+    if (!w) return `<p class="sub">No weigh-in this week. Step on the scales a few mornings a week, or add your weight in Garmin Connect.</p>`;
+    return `<div class="macros"><div><b class="num">${w.kg} kg</b><span>7-day average</span></div><div><b class="num">${w.to_go_kg} kg</b><span>to ${w.target_kg} kg</span></div>
+      <div><b class="num">${w.rate_kg_week == null ? '—' : (w.rate_kg_week > 0 ? '+' : w.rate_kg_week < 0 ? '−' : '') + Math.abs(w.rate_kg_week)}</b><span>kg a week</span></div></div>
+      <p class="sub">${esc(w.note)}${w.goal_date ? ` At this pace you're there around ${day(w.goal_date, {day: 'numeric', month: 'long'})}.` : ''}</p>`;
+  }
+  const basicsHtml = () => D.basics.map(b => `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:1rem"><span>${b.label}</span>
+    <span><span class="num">${b.have}</span> <span class="sub">/ ${b.goal}</span></span></div>${b.pct == null ? '' : `<div class="bar"><i class="${b.pct >= 100 ? 'full' : ''}" style="width:${b.pct}%"></i></div>`}</div>`).join('');
+
+  function render() {
+    const r = D.readiness, w = D.week, n = D.next_race;
+    const rest = w.suggestions.filter(s => s.date > D.date);
+    $('root').className = '';
+    $('root').innerHTML = `
+      <div class="page-head sub">${day(D.date, {weekday: 'long', day: 'numeric', month: 'long'})} · ${esc(D.phase.label)} · <a href="/season" style="color:var(--accent)">${
+        n ? (n.days ? `${n.days} days to ${esc(n.name)}` : `${esc(n.name)} is today`) : D.season_opens_in ? `${D.season_opens_in} days to race season. Add your first race` : 'Add a race'}</a></div>
+      <section class="card verdict v-${r.verdict}"><h1>${esc(r.headline)}</h1><p style="margin-top:0.35rem;line-height:1.5">${esc(r.advice)}</p>
+        <div class="signals">${r.signals.map(s => `<div><span>${s.name}</span> ${esc(s.value)}</div>`).join('')}</div>
+        ${r.synced_today ? '' : `<p class="sub" style="margin-top:0.7rem">No watch data for today yet, so last night isn't counted.</p>`}</section>
+      <section class="card"><h2>Body check</h2>${bodyHtml()}</section>
+      <section class="card"><h2>Training today</h2>${sessionsHtml()}</section>
+      <section class="card"><h2>Food today: ${D.fuel ? esc(D.fuel.label.toLowerCase()) : 'waiting for data'}</h2>${fuelHtml()}</section>
+      <section class="card"><h2>Health basics, last 7 days</h2>${basicsHtml()}</section>
+      <section class="card"><h2>Weight</h2>${weightHtml()}</section>
+      <section class="card"><h2>This week</h2>
+        <div class="tally">${[['run', 'Runs'], ['ride', 'Rides'], ['brick', 'Bricks'], ['strength', 'Strength']].map(([k, l]) => `<div class="s-${k}"><b class="num">${w.done[k]}/${w.targets[k]}</b><span class="dot"></span>${l}</div>`).join('')}</div>
+        <p class="sub" style="margin-bottom:0.5rem">${rest.length ? (D.has_plan ? 'To fill in around your Garmin plan:' : 'No Garmin Coach plan is active, so here is the rest of the week:') : 'Nothing more to add this week.'}</p>
+        ${rest.map(s => `<div class="row s-${s.kind}"><div><span class="dot"></span>${esc(s.title)}<small>${esc(s.how)}</small></div><span class="num">${day(s.date, {weekday: 'short'})}</span></div>`).join('')}</section>`;
+    wire();
+  }
+
+  function wire() {
+    document.querySelectorAll('[data-legs]').forEach(b => b.onclick = () => { legs = +b.dataset.legs; render(); });
+    document.querySelectorAll('[data-area]').forEach(s => s.onchange = () => { niggles[s.dataset.area].area = s.value; });
+    document.querySelectorAll('[data-pain]').forEach(s => s.onchange = () => { niggles[s.dataset.pain].pain = +s.value; });
+    document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { niggles.splice(b.dataset.del, 1); render(); });
+    if ($('add-n')) $('add-n').onclick = () => { niggles.push({area: 'calf', pain: 3}); render(); };
+    if ($('ill')) $('ill').onclick = () => { ill = !ill; render(); };
+    if ($('edit-body')) $('edit-body').onclick = () => { editing = true; legs = D.body.legs; ill = D.body.ill; niggles = D.body.niggles.map(n => ({...n})); render(); };
+    if ($('save-body')) $('save-body').onclick = async e => {
+      e.target.disabled = true;
+      try { await post('/api/body', {legs, ill, niggles}); editing = false; await load(); }
+      catch (err) { $('body-err').textContent = err.message; e.target.disabled = false; }
+    };
+  }
+  async function load() { D = await api('/api/today'); render(); }
+  load().catch(fail);
+</script>
+{% endblock %}

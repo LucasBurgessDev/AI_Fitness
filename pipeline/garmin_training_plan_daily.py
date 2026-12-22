@@ -78,13 +78,22 @@ def main() -> None:
         return
 
     training_plan = None
+    training_plans = []
     try:
         plans = api.get_training_plans() or {}
         plan_list = plans.get("trainingPlanList") or []
-        if plan_list:
-            plan_id = plan_list[0]["trainingPlanId"]
-            training_plan = api.get_adaptive_training_plan_by_id(plan_id)
-            LOGGER.info("Fetched Garmin training plan: %s", plan_list[0].get("name"))
+        # Duathlon training can mean a run plan AND a bike plan. Whether Garmin
+        # permits both at once varies by plan type, so read whatever is there.
+        for summary in plan_list:
+            try:
+                training_plans.append(api.get_adaptive_training_plan_by_id(summary["trainingPlanId"]))
+                LOGGER.info("Fetched Garmin training plan: %s", summary.get("name"))
+            except Exception as exc:
+                LOGGER.warning("Could not fetch Garmin plan %s: %s", summary.get("name"), exc)
+        if plan_list and not training_plans:
+            return  # every fetch failed — keep the last good cache
+        if training_plans:
+            training_plan = training_plans[0]
         else:
             LOGGER.info("No active Garmin training plan on this account.")
     except Exception as exc:
@@ -93,7 +102,8 @@ def main() -> None:
 
     payload = {
         "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "training_plan": training_plan,
+        "training_plan": training_plan,  # first plan, kept for older app versions
+        "training_plans": training_plans,
     }
     try:
         garmin_plan_gcs.upload_json(bucket, OBJECT_PATH, payload)

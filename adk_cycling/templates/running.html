@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Running · Health Coach{% endblock %}
+{% block head_extra %}<script src="/static/chart.min.js"></script>{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}
+<style>
+  .g-ok { --v: var(--green); } .g-watch, .g-starting { --v: var(--amber); } .g-high { --v: var(--watts); }
+  .guard { border-left: 5px solid var(--v); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; margin-top: 1rem; }
+  .stats b { display: block; font-size: 1.25rem; } .stats span { font-size: 0.78rem; color: var(--text-muted); }
+</style>{% endblock %}
+{% block content %}<main class="page"><div class="page-head"><h1>Running</h1></div><div id="root" class="sub">Loading your runs…</div></main>{% endblock %}
+{% block page_script %}
+<script>
+  let R, chart;
+  const GUARD = {ok: 'Load looks right', watch: 'Building fast', high: 'Too much, too soon', starting: 'Start gently'};
+  function draw() {
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    if (chart) chart.destroy();
+    chart = new Chart($('weeks'), {type: 'bar',
+      data: {labels: R.weeks.map(w => day(w.week, {day: 'numeric', month: 'short'})), datasets: [{label: 'km', data: R.weeks.map(w => w.km), backgroundColor: css('--green'), borderRadius: 4, maxBarThickness: 28}]},
+      options: {responsive: true, maintainAspectRatio: false, plugins: {legend: {display: false}},
+        scales: {x: {grid: {display: false}, ticks: {color: css('--text-muted'), maxTicksLimit: 6, maxRotation: 0}}, y: {beginAtZero: true, grid: {color: css('--border')}, ticks: {color: css('--text-muted'), maxTicksLimit: 5}}}}});
+  }
+  window.reloadCharts = () => R && R.runs.length && draw();
+  api('/api/running').then(d => {
+    R = d; const g = R.guard; $('root').className = '';
+    if (!R.runs.length) { $('root').innerHTML = '<div class="card"><h2>No runs in the last 12 weeks</h2><p class="sub">Start with 20 to 30 minutes, easy enough to chat, walking whenever you like. It appears here after your watch syncs.</p></div>'; return; }
+    $('root').innerHTML = `
+      <section class="card guard g-${g.status}"><h2 style="margin-bottom:0.25rem">${GUARD[g.status]}</h2><p class="sub">${esc(g.note)}</p>
+        <div class="stats"><div><b class="num">${g.this_week_km} km</b><span>this week</span></div><div><b class="num">${g.usual_km} km</b><span>usual week</span></div>
+        <div><b class="num">${g.next_long_run_cap_km ?? '—'} km</b><span>longest next run</span></div></div></section>
+      <section class="card"><h2>Weekly distance (km)</h2><div style="height:200px"><canvas id="weeks" role="img" aria-label="Weekly running distance for the last 12 weeks"></canvas></div></section>
+      ${R.easy_pct != null ? `<section class="card"><h2>${R.easy_pct}% easy</h2><div class="bar"><i class="${R.easy_pct >= 75 ? 'full' : ''}" style="width:${R.easy_pct}%"></i></div>
+        <p class="sub" style="margin-top:0.7rem">Time in heart rate zones 1 and 2 over four weeks. ${R.easy_pct >= 75 ? 'About right.' : 'Aim for around 80%. Slowing your easy runs down is how you get faster without getting hurt.'}</p></section>` : ''}
+      ${R.predictions.length ? `<section class="card"><h2>What you could run now</h2><div class="stats" style="margin-top:0">${R.predictions.map(p => `<div><b class="num">${clock(p.secs)}</b><span>${p.label}</span></div>`).join('')}</div><p class="sub" style="margin-top:0.8rem">From ${esc(R.prediction_source)}.</p></section>` : ''}
+      <section class="card"><h2>Recent runs</h2>${R.runs.slice(0, 15).map(r => `<div class="row"><div>${esc(r.title || 'Run')}<small>${day(r.date)}${r.hr ? ` · ${r.hr} bpm` : ''}${r.cadence ? ` · ${r.cadence} spm` : ''}</small></div>
+        <span class="num">${r.km.toFixed(1)} km<small style="text-align:right">${r.pace_s ? clock(r.pace_s) + '/km' : ''}</small></span></div>`).join('')}</section>`;
+    draw();
+  }).catch(fail);
+</script>
+{% endblock %}
