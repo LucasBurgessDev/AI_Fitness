@@ -120,6 +120,7 @@
   Promise.all([api('/api/calories?days=91'), api('/api/today').catch(() => null)]).then(([c, t]) => {
     c.dates.forEach((d, i) => { log[d] = {burned: c.calories_burned[i], eaten: c.calories_eaten[i], sugar: c.sugar_g[i], protein: c.protein_g[i]}; });
     fuel = t?.fuel || null; draw();
+    if (new URLSearchParams(location.search).get('day') === 'yesterday') pick(shift(TODAY, -1), true);
   }).catch(fail);
 </script>
 {% endblock %}

@@ -259,6 +259,7 @@ When showing multi-point data (trends, comparisons, distributions), you can rend
 | training_status | STRING | Garmin training status |
 | hrv_status | STRING | HRV status |
 | hrv_avg | FLOAT64 | Weekly average HRV (ms) |
+| hrv_last_night | FLOAT64 | HRV for that single night (ms); empty before late December 2026 |
 | steps | INT64 | Daily steps |
 | step_goal | INT64 | Daily step goal |
 | cals_total | INT64 | Total calories burned |

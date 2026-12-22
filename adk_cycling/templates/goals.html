@@ -15,15 +15,36 @@
   .week-range-label { font-size: 0.78rem; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
   .week-range-label strong { color: var(--accent); font-weight: 600; }
 
+  /* ── Right now ── */
+  .next { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-md); padding: 1.25rem 1.3rem; margin-bottom: 1rem; min-height: 11.5rem; }
+  .next[hidden] { display: none; }
+  .next h2 { font-size: 1.45rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; text-wrap: balance; }
+  .next > p { color: var(--text-muted); font-size: 0.95rem; line-height: 1.5; margin-top: 0.4rem; max-width: 60ch; }
+  .next-go { display: flex; align-items: center; gap: 0.5rem; margin-top: 1rem; }
+  .next-go a { background: var(--accent); color: var(--ground); font-weight: 600; font-size: 0.95rem; text-decoration: none; padding: 0.75rem 1.3rem; border-radius: 10px; }
+  .next-go button { background: none; border: 0; color: var(--text-muted); font: inherit; font-size: 0.88rem; padding: 0.75rem 0.8rem; cursor: pointer; }
+  .next-go button:hover { color: var(--text); }
+  .next :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .facts { display: block; margin-top: 1.1rem; padding: 0.7rem 0.8rem 0.75rem; background: var(--surface-2); border-radius: 10px; color: var(--text); text-decoration: none; }
+  .facts > b { display: block; font-size: 0.86rem; margin-bottom: 0.45rem; } .facts > b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--v); margin-right: 0.45rem; }
+  .facts > div { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
+  .facts span { display: block; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; }
+  .facts strong { display: block; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .facts .warn strong { color: var(--amber); } .facts .bad strong { color: var(--watts); }
+  [data-theme="light"] .facts .warn strong { color: #8A5A00; } [data-theme="light"] .facts .bad strong { color: #C2330B; }
+  .next ul { list-style: none; margin-top: 1rem; border-top: 1px solid var(--border); }
+  .next li { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.9rem; border-bottom: 1px solid var(--border); }
+  .next li > * { padding: 0.7rem 0; } .next li a { flex: 1; color: var(--text); text-decoration: none; } .next li span { color: var(--text-muted); }
+  .next li:last-child { border-bottom: 0; }
+  .next .did { font-size: 0.82rem; color: var(--green); margin-top: 0.7rem; }
+
   /* ── Today strip ── */
-  .now-strip { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--surface); border: 1px solid var(--border); border-left: 5px solid var(--v, var(--text-muted)); border-radius: 12px; margin-bottom: 1.25rem; overflow: hidden; }
+  .now-strip { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 1.25rem; overflow: hidden; }
   .now-strip[hidden] { display: none; }
   .now-strip a { padding: 0.8rem 1rem; text-decoration: none; color: var(--text); font-size: 0.92rem; font-weight: 600; line-height: 1.35; min-width: 0; }
   .now-strip a:hover { background: var(--surface-2); }
   .now-strip a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .now-strip span { display: block; font-size: 0.75rem; font-weight: 500; color: var(--text-muted); margin-bottom: 0.1rem; }
-  .now-strip a:first-child b { color: var(--v); }
-  @media (max-width: 640px) { .now-strip { grid-template-columns: 1fr 1fr; } }
 
   /* ── KPI grid ── */
   .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1.25rem; margin-bottom: 1.75rem; }
@@ -202,6 +223,8 @@
     <div class="page-title">My Goals</div>
     <div class="week-range-label" id="week-range">Loading…</div>
   </div>
+
+  <section class="next" id="next" aria-label="Right now" aria-live="polite"></section>
 
   <div class="now-strip" id="now-strip" hidden></div>
 
@@ -686,17 +709,43 @@
     }
   }
 
+  // The one thing to do now. "Not today" hides a task on this phone until tomorrow.
+  const el = (tag, text, props) => Object.assign(document.createElement(tag), {textContent: text}, props);
+  const skipped = date => { try { const s = JSON.parse(localStorage.getItem('cc-skipped')); return s?.date === date ? s.keys : []; } catch (_) { return []; } };
+
+  function renderNext(d) {
+    const N = d.next_up, keys = skipped(d.date), tasks = N.tasks.filter(t => !keys.includes(t.key)), [top, ...rest] = tasks, box = document.getElementById('next');
+    const kids = [el('h2', (top || N.clear).title), el('p', (top || N.clear).why)];
+    if (top) {
+      const go = el('div', '', {className: 'next-go'});
+      go.append(el('a', top.action, {href: top.href}));
+      if (top.skip) go.append(el('button', 'Not today', {type: 'button', onclick: () => {
+        localStorage.setItem('cc-skipped', JSON.stringify({date: d.date, keys: [...keys, top.key]})); renderNext(d);
+      }}));
+      kids.push(go);
+    }
+    if (N.body) {
+      const a = el('a', '', {className: 'facts', href: '/health'}), grid = el('div', '');
+      a.style.setProperty('--v', {go: 'var(--green)', ease: 'var(--amber)', swap: 'var(--amber)', rest: 'var(--watts)'}[N.body.verdict] || 'var(--text-muted)');
+      grid.append(...N.body.facts.map(f => { const c = el('div', '', {className: f.level}); c.append(el('span', f.label), el('strong', f.value), el('span', f.note)); return c; }));
+      if (N.body.headline) a.append(el('b', N.body.headline));
+      a.append(grid); kids.push(a);
+    }
+    const rows = rest.slice(0, 2).map(t => { const li = el('li', ''); li.append(el('a', t.title, {href: t.href}), el('span', '›')); return li; });
+    if (N.later && rows.length < 2) { const li = el('li', ''); li.append(el('span', N.later.title), el('span', N.later.when)); rows.push(li); }
+    if (rows.length) { const ul = el('ul', ''); ul.append(...rows); kids.push(ul); }
+    if (N.done.length) kids.push(el('p', '✓ ' + N.done.join('  ✓ '), {className: 'did'}));
+    box.replaceChildren(...kids);
+  }
+
   // Today in one glance. Each cell links to the page that owns the detail, and the
   // strip stays hidden if it can't load, so it never gets in the way of the goals.
   async function loadNow() {
-    const res = await fetch('/api/today');
-    if (!res.ok) return;
+    const res = await fetch('/api/next');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const d = await res.json(), n = d.next_race;
-    const todo = [...d.sessions.filter(s => s.status !== 'completed'), ...d.extras].map(s => s.title);
-    const finished = d.done.length || d.sessions.some(s => s.status === 'completed');
+    renderNext(d);
     const cells = [
-      ['/checkin', d.body ? 'Today' : 'Before check-in', d.readiness.headline],
-      ['/training', 'Training', todo.length ? todo[0] + (todo.length > 1 ? ` + ${todo.length - 1} more` : '') : finished ? 'Done for today' : 'Rest day'],
       ['/calories', 'Eat today', d.fuel ? d.fuel.kcal.toLocaleString() + ' kcal' : 'Waiting for watch data'],
       ['/season', n ? n.name : 'Next race', n ? (n.days ? `${n.days} day${n.days === 1 ? '' : 's'} to go` : 'Race day') : 'Add your first'],
     ];
@@ -706,7 +755,6 @@
       a.href = href; s.textContent = label; b.textContent = value; a.append(s, b);
       return a;
     }));
-    strip.style.setProperty('--v', {go: 'var(--green)', ease: 'var(--amber)', swap: 'var(--amber)', rest: 'var(--watts)'}[d.readiness.verdict] || 'var(--text-muted)');
     strip.hidden = false;
   }
 
@@ -718,6 +766,16 @@
     renderStreaks(D.streaks); renderMedals(D); celebrateNew(D.medals);
   }
 
-  document.addEventListener('DOMContentLoaded', () => { loadData(); loadNow().catch(() => {}); loadMedals().catch(() => {}); });
+  document.addEventListener('DOMContentLoaded', () => { loadData(); refreshNow(); loadMedals().catch(() => {}); });
+  // An installed app is usually reopened rather than reloaded, so the card has to catch up.
+  let nowAt = 0;
+  function refreshNow() {
+    if (Date.now() - nowAt < 20000) return;
+    nowAt = Date.now();
+    loadNow().catch(() => { const box = document.getElementById('next'); if (!box.children.length) box.hidden = true; });
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) { nowAt = 0; refreshNow(); } });
+  setInterval(() => { if (!document.hidden) refreshNow(); }, 600000);
 </script>
 {% endblock %}

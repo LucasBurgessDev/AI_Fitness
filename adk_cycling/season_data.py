@@ -19,13 +19,17 @@ LOGGER = logging.getLogger(__name__)
 PROJECT_ID = os.environ.get("PROJECT_ID", "health-data-482722")
 
 
-def today_local() -> date:
+def now_local() -> datetime:
     """Cloud Run runs in UTC; for an hour after midnight in summer that's yesterday."""
     try:
         from zoneinfo import ZoneInfo
-        return datetime.now(ZoneInfo("Europe/London")).date()
+        return datetime.now(ZoneInfo("Europe/London"))
     except Exception:
-        return date.today()
+        return datetime.now()
+
+
+def today_local() -> date:
+    return now_local().date()
 
 
 def _query(sql: str) -> list[dict]:
@@ -59,8 +63,8 @@ def load_activities(days: int = 84) -> list[dict]:
 def load_stats(days: int = 35) -> list[dict]:
     since = (today_local() - timedelta(days=days)).isoformat()
     return _query(f"""
-        SELECT date, sleep_score, sleep_total_hr, hrv_avg, rhr, body_battery_high,
-               race_5k_secs, race_10k_secs, cals_total, cals_active, weight_lbs, steps
+        SELECT date, sleep_score, sleep_total_hr, hrv_avg, hrv_last_night, rhr, body_battery, body_battery_high, avg_stress,
+               race_5k_secs, race_10k_secs, cals_total, cals_active, weight_lbs, steps, step_goal
         FROM `{PROJECT_ID}.garmin.garmin_stats`
         WHERE date >= '{since}'
         QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
@@ -159,6 +163,50 @@ def get_today() -> dict[str, Any]:
         "body_areas": du.BODY_AREAS,
         "has_plan": bool(plan),
     }
+
+
+def _logged(today: date) -> dict[str, bool]:
+    """What's been filled in. Not cached: right after you save something, the card asking
+    for it has to go, whichever copy of the app answers."""
+    from google.cloud import bigquery
+    g, iso, before = f"{PROJECT_ID}.garmin", today.isoformat(), (today - timedelta(days=1)).isoformat()
+    row = next(iter(bigquery.Client(project=PROJECT_ID).query(f"""
+        SELECT
+          EXISTS(SELECT 1 FROM `{g}.morning_checkin` WHERE date = '{iso}' AND source = 'app') AS morning,
+          EXISTS(SELECT 1 FROM `{g}.evening_checkin` WHERE date = '{iso}' AND source = 'app') AS evening,
+          EXISTS(SELECT 1 FROM `{g}.calorie_entries` WHERE date = '{iso}' AND calories_eaten IS NOT NULL) AS food_today,
+          EXISTS(SELECT 1 FROM `{g}.calorie_entries` WHERE date = '{before}' AND calories_eaten IS NOT NULL) AS food_yesterday
+    """).result()))
+    return dict(row.items())
+
+
+def _skin_due(email: str, reminders: dict) -> int:
+    if not reminders.get("skin_check_enabled"):
+        return 0
+    try:
+        import skin_bq
+        return skin_bq.count_lesions_needing_check(PROJECT_ID, email, reminders.get("skin_check_frequency_days", 30))
+    except Exception as exc:
+        LOGGER.warning("Skin check count unavailable: %s", exc)
+        return 0
+
+
+def get_next(email: str) -> dict[str, Any]:
+    """Today, plus the most important thing to do right now."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import next_up
+    import profile as profile_store
+
+    now = now_local()
+    reminders = profile_store.load().get("reminders") or {}
+    with ThreadPoolExecutor(3) as pool:
+        day, log, skin = pool.submit(get_today), pool.submit(_logged, now.date()), pool.submit(_skin_due, email, reminders)
+        day, log, skin = day.result(), log.result(), skin.result()
+    # get_today has just read these, so they come from the cache.
+    return {**day, "next_up": next_up.next_up(now, day, log, load_stats(), load_activities(56),
+                                              reminders.get("evening_checkin_time"), skin,
+                                              reminders.get("morning_checkin_time") if reminders.get("morning_checkin_enabled") else None)}
 
 
 def get_season() -> dict[str, Any]:

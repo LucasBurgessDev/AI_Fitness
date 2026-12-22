@@ -63,6 +63,7 @@ HEADERS = [
     "Overnight HR Avg", "Overnight HR Min", "Overnight HR Max",
     "Overnight Stress Avg",
     "Nap Body Battery Gain", "Nap Count",
+    "HRV Last Night",
 ]
 
 
@@ -217,19 +218,24 @@ def _fetch_hrv(api, today):
             # calibrating; lastNightAvg is already populated during that window, so use
             # it rather than showing no HRV data at all for 1-2 weeks after a watch swap.
             raw_hrv = get_safe(h, "hrvSummary", "lastNightAvg")
-        hrv_avg = None
-        if raw_hrv is not None:
-            v = float(raw_hrv)
+        def plausible(raw):
+            if raw is None:
+                return None
+            v = float(raw)
             if v > 200:
                 v = round(v / 100, 1)
-            if 10 <= v <= 200:
-                hrv_avg = v
+            return v if 10 <= v <= 200 else None
+
+        # hrv_avg is Garmin's 7-day average. One bad night barely moves it, so the
+        # night itself is kept as well.
+        hrv_avg = plausible(raw_hrv)
+        hrv_last_night = plausible(get_safe(h, "hrvSummary", "lastNightAvg"))
         if hrv_status is None and hrv_avg is None:
             LOGGER.info(
                 "_fetch_hrv: Garmin returned no hrvSummary for %s (watch likely lacks HRV support)",
                 today,
             )
-        return {"hrv_status": hrv_status, "hrv_avg": hrv_avg}
+        return {"hrv_status": hrv_status, "hrv_avg": hrv_avg, "hrv_last_night": hrv_last_night}
     except Exception as exc:
         LOGGER.warning("_fetch_hrv failed for %s: %s", today, exc)
         return {}
@@ -557,6 +563,7 @@ def main():
         water_pct          = bc_r.get("water_pct")
         hrv_status         = hrv_r.get("hrv_status")
         hrv_avg            = hrv_r.get("hrv_avg")
+        hrv_last_night     = hrv_r.get("hrv_last_night")
         training_readiness = tr_r.get("training_readiness")
         fitness_age        = fa_r.get("fitness_age")
         floors_climbed     = fl_r.get("floors_climbed")
@@ -604,6 +611,7 @@ def main():
             overnight_hr_avg, overnight_hr_min, overnight_hr_max,
             overnight_stress_avg,
             nap_bb_gain, nap_count,
+            hrv_last_night,
         ]
 
         # --- SMART SAVE: APPEND NEW ROW (and migrate schema if needed) ---

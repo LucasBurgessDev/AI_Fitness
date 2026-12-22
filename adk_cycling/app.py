@@ -544,11 +544,11 @@ async def running_page(request: Request):
     return _season_page(request, "running.html")
 
 
-async def _season_json(fn_name: str) -> JSONResponse:
+async def _season_json(fn_name: str, *args) -> JSONResponse:
     import asyncio
     import season_data
     try:
-        return JSONResponse(await asyncio.to_thread(getattr(season_data, fn_name)))
+        return JSONResponse(await asyncio.to_thread(getattr(season_data, fn_name), *args))
     except Exception as exc:
         LOGGER.exception("%s error: %s", fn_name, exc)
         return JSONResponse({"error": "Couldn't load your data. Try again in a minute."}, status_code=500)
@@ -558,6 +558,12 @@ async def _season_json(fn_name: str) -> JSONResponse:
 async def api_today(request: Request):
     _require_session(request)
     return await _season_json("get_today")
+
+
+@app.get("/api/next")
+async def api_next(request: Request):
+    """Everything in /api/today plus what to do right now, for the top of Goals."""
+    return await _season_json("get_next", _require_session(request)["email"])
 
 
 @app.get("/api/season")

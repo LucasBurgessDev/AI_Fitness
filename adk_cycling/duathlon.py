@@ -370,6 +370,99 @@ def _clamp(x: float) -> float:
     return max(0.0, min(100.0, x))
 
 
+# ASSUMPTION: cut-offs from general sleep and recovery guidance, checked against five
+# months of this user's nights (typical: 7 h, charged to about 80).
+SLEEP_REST_H, SLEEP_EASE_H = 4.0, 5.5
+CHARGE_REST, CHARGE_EASE = 25, 40
+
+
+def hm(hours: float) -> str:
+    m = round(hours * 60)
+    return f"{m // 60} h {m % 60} min" if m % 60 else f"{m // 60} h"
+
+
+def hrv_vs_usual(latest: dict, history: list[dict]) -> Optional[dict]:
+    """Last night's HRV against usual. Until enough single nights are stored, "usual" is
+    Garmin's 7-day average; with no single night at all, compare that average to the
+    past month and say so."""
+    night, week = latest.get("hrv_last_night"), latest.get("hrv_avg")
+    nights = [r["hrv_last_night"] for r in history if r.get("hrv_last_night")]
+    weeks = [r["hrv_avg"] for r in history if r.get("hrv_avg")]
+    if night and (len(nights) >= 7 or week):
+        usual = median(nights) if len(nights) >= 7 else week
+        return {"value": night, "usual": usual, "ratio": night / usual, "nightly": True}
+    if week and len(weeks) >= 7:
+        return {"value": week, "usual": median(weeks), "ratio": week / median(weeks), "nightly": False}
+    return None
+
+
+def _because(signals: list[dict], slept: Optional[float], charged: Optional[float],
+             cautious: bool) -> str:
+    """The reason for the verdict as one sentence. A cautious verdict only ever quotes
+    what's low: "you slept well, so take it easy" explains nothing."""
+    score = {s["name"]: s["score"] for s in signals}
+    value = {s["name"]: s["value"] for s in signals}
+    low, good = [], []
+    if slept and slept < 6:
+        low.append(f"you only slept {hm(slept)}")
+    elif score.get("Sleep", 100) < 50:
+        low.append(f"your sleep score was only {value['Sleep'].split('/')[0]}")
+    elif slept and slept >= 6.5:
+        good.append(f"you slept {hm(slept)}")
+    if charged and charged < 60:
+        low.append(f"your Body Battery only charged to {charged:.0f}")
+    elif charged and charged >= 70:
+        good.append(f"your Body Battery charged to {charged:.0f}")
+    if score.get("HRV", 100) < 50:
+        low.append(f"your HRV is {value['HRV'].split('%')[0].lstrip('-')}% below usual")
+    if score.get("Resting HR", 100) <= 40:
+        low.append(f"your resting heart rate is {value['Resting HR'].split()[0].lstrip('+')} above usual")
+    if score.get("Legs", 100) < 50:
+        low.append(f"your legs are {value['Legs']}")
+    parts = low[:3] if low or cautious else good
+    if not parts:
+        return ""
+    text = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+    return text[0].upper() + text[1:] + ". "
+
+
+def body_facts(stats: list[dict], today: date, evening: bool = False) -> list[dict]:
+    """Four numbers for the Goals card, each against this user's own usual."""
+    latest = stats[0] if stats and _d(stats[0]["date"]) == today else None
+    if not latest:
+        return []
+    history = [r for r in stats if 0 < (today - _d(r["date"])).days <= 28]
+    out: list[dict] = []
+
+    def usual(key: str) -> Optional[float]:
+        xs = [r[key] for r in history if r.get(key)]
+        return median(xs) if len(xs) >= 7 else None
+
+    def add(label: str, value: str, note: str, bad: bool, warn: bool) -> None:
+        out.append({"label": label, "value": value, "note": note, "level": "bad" if bad else "warn" if warn else "ok"})
+
+    slept, high, now = latest.get("sleep_total_hr"), latest.get("body_battery_high"), latest.get("body_battery")
+    if slept:
+        u = usual("sleep_total_hr")
+        add("Sleep", f"{slept:.1f} h", f"usual {u:.1f}" if u else "", slept < SLEEP_EASE_H, slept < 6.5)
+    if now:
+        # Running down during the day is normal, so the colour follows the overnight charge.
+        add("Battery", f"{now:.0f}", f"from {high:.0f}" if high else "",
+            bool(slept and high and high < CHARGE_EASE), bool(slept and high and high < 60))
+    hrv = hrv_vs_usual(latest, history)
+    if hrv:
+        add("HRV" if hrv["nightly"] else "HRV 7-day", f"{hrv['value']:.0f} ms", f"usual {hrv['usual']:.0f}",
+            hrv["ratio"] < 0.85, hrv["ratio"] < 0.93)
+    stress, rhr = latest.get("avg_stress"), latest.get("rhr")
+    if evening and stress:
+        u = usual("avg_stress")
+        add("Stress", f"{stress:.0f}", f"usual {u:.0f}" if u else "", False, bool(u and stress >= u + 10))
+    elif rhr:
+        u = usual("rhr")
+        add("Resting", f"{rhr:.0f} bpm", f"usual {u:.0f}" if u else "", bool(u and rhr >= u + 7), bool(u and rhr >= u + 4))
+    return out
+
+
 def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict], today: date) -> dict:
     """Green/amber/red for today, with the reasons. `stats` is newest first.
 
@@ -382,22 +475,25 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
     def add(name: str, value: str, score: float, weight: float) -> None:
         signals.append({"name": name, "value": value, "score": round(_clamp(score)), "weight": weight})
 
+    slept = (latest or {}).get("sleep_total_hr")
+    # Until the night has synced, Body Battery is still charging and reads too low.
+    charged = latest.get("body_battery_high") if latest and (slept or latest.get("sleep_score")) else None
     if latest:
         if latest.get("sleep_score"):
             add("Sleep", f"{latest['sleep_score']:.0f}/100", (latest["sleep_score"] - 40) * 2, 25)
         elif latest.get("sleep_total_hr"):
             add("Sleep", f"{latest['sleep_total_hr']:.1f} h", (latest["sleep_total_hr"] - 4.5) * 33, 25)
-        hrvs = [r["hrv_avg"] for r in history if r.get("hrv_avg")]
-        if latest.get("hrv_avg") and len(hrvs) >= 7:
-            ratio = latest["hrv_avg"] / median(hrvs)
-            add("HRV", f"{(ratio - 1) * 100:+.0f}% vs usual", 80 + (ratio - 1) * 300, 25)
+        hrv = hrv_vs_usual(latest, history)
+        if hrv:
+            # A 7-day average can't say much about one night, so it counts for less.
+            add("HRV" if hrv["nightly"] else "HRV, last 7 days", f"{(hrv['ratio'] - 1) * 100:+.0f}% vs usual",
+                80 + (hrv["ratio"] - 1) * 300, 25 if hrv["nightly"] else 10)
         rhrs = [r["rhr"] for r in history if r.get("rhr")]
         if latest.get("rhr") and len(rhrs) >= 7:
             diff = latest["rhr"] - median(rhrs)
             add("Resting HR", f"{diff:+.0f} bpm vs usual", 80 - diff * 10, 20)
-        if latest.get("body_battery_high"):
-            add("Body Battery", f"peaked at {latest['body_battery_high']:.0f}",
-                (latest["body_battery_high"] - 20) * 1.35, 10)
+        if charged:
+            add("Body Battery", f"charged to {charged:.0f}", (charged - 20) * 1.35, 10)
     if body and body.get("legs"):
         add("Legs", {1: "wrecked", 2: "heavy", 3: "okay", 4: "good", 5: "springy"}[body["legs"]],
             (body["legs"] - 1) * 25, 20)
@@ -405,6 +501,16 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
     score = None
     if len(signals) >= 2:
         score = round(sum(s["score"] * s["weight"] for s in signals) / sum(s["weight"] for s in signals))
+
+    # The average can hide one terrible number behind three good ones, so these cap it.
+    capped = score
+    if score is not None:
+        if (slept and slept < SLEEP_REST_H) or (charged and charged < CHARGE_REST):
+            capped = min(score, 40)
+        elif (slept and slept < SLEEP_EASE_H) or (charged and charged < CHARGE_EASE):
+            capped = min(score, 60)
+    score = capped
+    because = _because(signals, slept, charged, cautious=score is not None and score < 65)
 
     niggles = (body or {}).get("niggles") or []
     worst = max(niggles, key=lambda n: n["pain"], default=None)
@@ -419,7 +525,7 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
 
     can_run = True
     if (body or {}).get("ill"):
-        verdict, headline = "rest", "You're ill. Rest today."
+        verdict, headline = "rest", "You're ill, so rest today"
         advice, can_run = "Nothing you do today makes you fitter. Restart easy once you feel normal.", False
     elif worst and worst["pain"] >= 6:
         verdict, headline = "rest", f"Don't train on that {worst['area']}"
@@ -431,16 +537,16 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
         verdict, headline = "unknown", "Not enough data yet"
         advice = "Sync your watch or do the body check, and this will fill in."
     elif score >= 65:
-        verdict, headline, advice = "go", "Good to go", "Do today's session as planned."
+        verdict, headline, advice = "go", "Good to go", f"{because}Do today's session as planned."
     elif score >= 45:
         verdict, headline = "ease", "Take the edge off"
-        advice = "Keep the session but make it easy. Move anything hard by a day."
+        advice = f"{because}Keep the session but make it easy. Move anything hard by a day."
     else:
-        verdict, headline = "rest", "Recovery day"
-        advice = "A walk, a stretch and an early night will do more for you than training."
+        verdict, headline = "rest", "Rest today"
+        advice = f"{because}A walk, a stretch and an early night will do more for you than training."
     if recurring:
         advice += f" Your {' and '.join(sorted(recurring))} has come up at least 3 times this week. Worth seeing a physio."
-    return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run,
+    return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run, "because": because.strip(),
             "signals": signals, "synced_today": latest is not None}
 
 
