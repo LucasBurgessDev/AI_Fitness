@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Strength · Health Coach{% endblock %}
+{% block head_extra %}<script src="/static/chart.min.js"></script>{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}{% endblock %}
+{% block content %}<main class="page"><div class="page-head"><h1>Strength</h1></div><div id="root" class="sub">Loading your strength work…</div></main>{% endblock %}
+{% block page_script %}
+<script>
+  let S, chart;
+  const MOVES = [['Split squats', '8 each leg', 'Holds your knees steady when you run on tired legs.'], ['Single-leg deadlifts', '8 each leg', 'Hamstrings and balance.'],
+    ['Calf raises', '15 slow', 'Calves take the most load when you add running.'], ['Side plank', '30 sec each side', 'Keeps your hips level on the bike and the run.']];
+  function draw() {
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    if (chart) chart.destroy();
+    chart = new Chart($('weeks'), {type: 'bar',
+      data: {labels: S.weeks.map(w => day(w.week, {day: 'numeric', month: 'short'})), datasets: [{label: 'Sessions', data: S.weeks.map(w => w.n), backgroundColor: css('--purple'), borderRadius: 4, maxBarThickness: 28}]},
+      options: {responsive: true, maintainAspectRatio: false, plugins: {legend: {display: false}},
+        scales: {x: {grid: {display: false}, ticks: {color: css('--text-muted'), maxTicksLimit: 6, maxRotation: 0}}, y: {beginAtZero: true, suggestedMax: 3, grid: {color: css('--border')}, ticks: {color: css('--text-muted'), stepSize: 1}}}}});
+  }
+  window.reloadCharts = () => S && draw();
+  api('/api/strength').then(d => {
+    S = d; const left = S.target - S.this_week; $('root').className = '';
+    $('root').innerHTML = `
+      <section class="card"><h2 style="margin-bottom:0.25rem">${!S.target ? 'Nothing needed this week' : left > 0 ? `${left} more this week` : 'Done for this week'}</h2>
+        <p class="sub">${S.target ? `${S.this_week} of ${S.target} done. ` : ''}${S.days_since == null ? 'No strength sessions recorded in the last 12 weeks.' : S.days_since ? `Last one was ${S.days_since} day${S.days_since === 1 ? '' : 's'} ago.` : 'You did one today.'} It protects your legs from running and keeps muscle on while you lose weight.</p></section>
+      <section class="card"><h2>The 20-minute routine</h2>${MOVES.map(([n, r, why]) => `<div class="row"><div>${n}<small>${why}</small></div><span class="num">${r}</span></div>`).join('')}
+        <p class="sub" style="margin-top:0.6rem">Three rounds, no equipment needed. Record it as Strength on your watch and it counts here. Skip anything that hurts.</p></section>
+      <section class="card"><h2>Sessions a week</h2><div style="height:180px"><canvas id="weeks" role="img" aria-label="Strength sessions a week for the last 12 weeks"></canvas></div></section>
+      ${S.sessions.length ? `<section class="card"><h2>Recent sessions</h2>${S.sessions.map(s => `<div class="row"><div>${esc(s.title || 'Strength')}<small>${day(s.date)}</small></div><span class="num">${s.minutes} min</span></div>`).join('')}</section>` : ''}`;
+    draw();
+  }).catch(fail);
+</script>
+{% endblock %}

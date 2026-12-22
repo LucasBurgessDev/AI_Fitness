@@ -5,12 +5,12 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}
+{% block page_style %}{% include "_season_shared.html" %}
 <style>
   .page-main {
     flex: 1;
     padding: 1.5rem;
-    max-width: 1280px;
+    max-width: var(--page);
     margin: 0 auto;
     width: 100%;
   }
@@ -124,8 +124,9 @@
 
 {% block content %}
 <div class="page-main">
+  <div id="body-top"></div>
   <div class="toolbar">
-    <h2>Health</h2>
+    <h2>Trends</h2>
     <select class="days-select" id="days-select" onchange="reload()">
       <option value="7" selected>Last 7 days</option>
       <option value="30">Last 30 days</option>
@@ -188,55 +189,6 @@
     </div>
   </div>
 
-  <div style="margin-top:1.75rem">
-    <div style="font-size:0.75rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.07em;margin-bottom:1rem">Mood &amp; Check-ins</div>
-    <div class="chart-grid" style="grid-template-columns:2fr 1fr">
-      <div class="chart-card">
-        <div class="chart-title">Daily Mood (1–5)</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-mood"><div class="spinner"></div> Loading…</div><canvas id="chart-mood"></canvas></div>
-      </div>
-      <div class="chart-card" id="mood-summary-card" style="display:flex;flex-direction:column;gap:0.75rem">
-        <div class="chart-title">Check-in Summary</div>
-        <div id="mood-summary-inner" style="color:var(--text-muted);font-size:0.82rem">Loading…</div>
-      </div>
-    </div>
-    <div class="chart-grid" style="margin-top:1rem">
-      <div class="chart-card">
-        <div class="chart-title">Weekly Check-in Completion</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-completion"><div class="spinner"></div> Loading…</div><canvas id="chart-completion"></canvas></div>
-      </div>
-      <div class="chart-card">
-        <div class="chart-title">Mood &amp; Sleep Score</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-mood-sleep"><div class="spinner"></div> Loading…</div><canvas id="chart-mood-sleep"></canvas></div>
-      </div>
-    </div>
-  </div>
-
-  <div style="margin-top:1.75rem">
-    <div style="font-size:0.75rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.07em;margin-bottom:1rem">Activity Performance (12 weeks)</div>
-    <div class="chart-grid">
-      <div class="chart-card">
-        <div class="chart-title">Weekly Cycling Distance</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-act-cycling"><div class="spinner"></div></div><canvas id="chart-act-cycling"></canvas></div>
-      </div>
-      <div class="chart-card">
-        <div class="chart-title">Weekly Running Distance</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-act-running"><div class="spinner"></div></div><canvas id="chart-act-running"></canvas></div>
-      </div>
-      <div class="chart-card">
-        <div class="chart-title">Active Hours per Week</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-act-hours"><div class="spinner"></div></div><canvas id="chart-act-hours"></canvas></div>
-      </div>
-      <div class="chart-card">
-        <div class="chart-title">Activities per Week</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-act-count"><div class="spinner"></div></div><canvas id="chart-act-count"></canvas></div>
-      </div>
-      <div class="chart-card full-width">
-        <div class="chart-title">Elevation Gain per Week</div>
-        <div class="chart-wrap"><div class="loading-state" id="load-act-elev"><div class="spinner"></div></div><canvas id="chart-act-elev"></canvas></div>
-      </div>
-    </div>
-  </div>
 </div>
 {% endblock %}
 
@@ -561,209 +513,6 @@
     });
   }
 
-  /* ── Mood chart ── */
-  const MOOD_LABELS = ['','😫','😕','😐','🙂','😄'];
-
-  function renderMood(d) {
-    hideLoader('mood');
-    const hasMorning = (d.morning_mood || []).some(v => v != null);
-    const hasEvening = (d.evening_mood || []).some(v => v != null);
-    if (!hasMorning && !hasEvening) {
-      const wrap = document.getElementById('chart-mood')?.parentElement;
-      if (wrap) wrap.innerHTML = '<div class="no-data">📋 No check-in data yet<br><span style="font-size:0.75rem;display:block;margin-top:0.35rem">Complete morning or evening check-ins to see your mood trend</span></div>';
-      return;
-    }
-    const def = chartDefaults();
-    const combined = d.dates.map((_, i) => {
-      const m = d.morning_mood?.[i], e = d.evening_mood?.[i];
-      if (m != null && e != null) return (m + e) / 2;
-      return m ?? e ?? null;
-    });
-    const datasets = [];
-    if (hasMorning) datasets.push({
-      label: 'Morning', data: d.morning_mood,
-      borderColor: cssVar('--accent'), backgroundColor: 'transparent',
-      tension: 0.3, pointRadius: 3, pointHoverRadius: 6, spanGaps: true,
-    });
-    if (hasEvening) datasets.push({
-      label: 'Evening', data: d.evening_mood,
-      borderColor: cssVar('--purple'), backgroundColor: 'transparent',
-      tension: 0.3, pointRadius: 3, pointHoverRadius: 6, spanGaps: true,
-    });
-    datasets.push({
-      label: '7-day avg', data: rollingAvg(combined),
-      borderColor: cssVar('--amber'), backgroundColor: 'transparent',
-      tension: 0.4, pointRadius: 0, borderWidth: 2.5, borderDash: [4, 3], spanGaps: true,
-    });
-    makeChart('chart-mood', {
-      type: 'line',
-      data: { labels: d.dates, datasets },
-      options: {
-        ...def,
-        scales: {
-          x: def.scales.x,
-          y: {
-            ...def.scales.y,
-            min: 0.8, max: 5.2,
-            ticks: { ...def.scales.y.ticks, stepSize: 1, callback: v => MOOD_LABELS[Math.round(v)] || '' },
-          },
-        },
-      },
-    });
-
-    // Summary card
-    const recent = combined.filter(v => v != null).slice(-30);
-    if (recent.length) {
-      const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
-      const best = Math.max(...recent);
-      const score = Math.round(avg * 10) / 10;
-      const trend = computeTrend(combined, 7, 7);
-      let trendHtml = '';
-      if (trend) {
-        const abs = Math.abs(trend.pct);
-        if (abs >= 0.05) {
-          const arrow = trend.pct > 0 ? '↑' : '↓';
-          const cls = trend.pct > 0 ? 'trend-up' : 'trend-down';
-          trendHtml = `<span class="stat-trend-pill ${cls}">${arrow} ${(abs * 100).toFixed(0)}% vs prior week</span>`;
-        }
-      }
-      document.getElementById('mood-summary-inner').innerHTML = `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
-          <div>
-            <div style="font-size:0.65rem;font-weight:600;text-transform:uppercase;letter-spacing:0.07em;color:var(--accent);margin-bottom:0.3rem">Avg Mood (30d)</div>
-            <div style="font-family:'JetBrains Mono',monospace;font-size:2rem;font-weight:700;letter-spacing:-0.04em;color:var(--text);line-height:1">${score}<span style="font-size:1.3rem;margin-left:0.2rem">${MOOD_LABELS[Math.round(avg)]}</span></div>
-            ${trendHtml ? '<div style="margin-top:0.3rem">' + trendHtml + '</div>' : ''}
-          </div>
-          <div>
-            <div style="font-size:0.65rem;font-weight:600;text-transform:uppercase;letter-spacing:0.07em;color:var(--accent);margin-bottom:0.3rem">Check-ins (30d)</div>
-            <div style="font-family:'JetBrains Mono',monospace;font-size:2rem;font-weight:700;letter-spacing:-0.04em;color:var(--text);line-height:1">${recent.length}</div>
-            <div style="font-size:0.72rem;color:var(--text-muted);margin-top:0.3rem">Best: ${MOOD_LABELS[Math.round(best)]} ${best.toFixed(1)}</div>
-          </div>
-        </div>
-      `;
-    }
-  }
-
-  function renderCompletion(d) {
-    hideLoader('completion');
-    const wc = d.weekly_completion;
-    if (!wc || !wc.length) {
-      const wrap = document.getElementById('chart-completion')?.parentElement;
-      if (wrap) wrap.innerHTML = '<div class="no-data">📋 No check-in data yet</div>';
-      return;
-    }
-    const def = chartDefaults();
-    const accent = cssVar('--accent');
-    const muted = cssVar('--text-muted');
-    makeChart('chart-completion', {
-      type: 'bar',
-      data: {
-        labels: wc.map(w => {
-          const d = new Date(w.week_start + 'T00:00:00');
-          return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-        }),
-        datasets: [
-          { label: 'Morning', data: wc.map(w => w.morning_days), backgroundColor: accent + '99', borderRadius: 3 },
-          { label: 'Evening', data: wc.map(w => w.evening_days), backgroundColor: muted + '66', borderRadius: 3 },
-        ],
-      },
-      options: {
-        ...def,
-        scales: {
-          x: { ...def.scales.x, stacked: false },
-          y: { ...def.scales.y, min: 0, max: 7, ticks: { ...def.scales.y.ticks, stepSize: 1 } },
-        },
-      },
-    });
-  }
-
-  function renderMoodSleep(d) {
-    hideLoader('mood-sleep');
-    const hasMood = (d.morning_mood || []).some(v => v != null) || (d.evening_mood || []).some(v => v != null);
-    const hasSleep = (d.sleep_scores || []).length > 0;
-    if (!hasMood && !hasSleep) {
-      const wrap = document.getElementById('chart-mood-sleep')?.parentElement;
-      if (wrap) wrap.innerHTML = '<div class="no-data">📋 No data yet</div>';
-      return;
-    }
-    const def = chartDefaults();
-    const accent = cssVar('--accent');
-    const purple = cssVar('--purple') || '#9b59b6';
-
-    const combined = d.dates.map((_, i) => {
-      const m = d.morning_mood?.[i], e = d.evening_mood?.[i];
-      if (m != null && e != null) return (m + e) / 2;
-      return m ?? e ?? null;
-    });
-
-    const sleepByDate = {};
-    (d.sleep_dates || []).forEach((dt, i) => { sleepByDate[dt] = d.sleep_scores[i]; });
-    const sleepAligned = d.dates.map(dt => sleepByDate[dt] ?? null);
-
-    const datasets = [];
-    if (hasMood) datasets.push({
-      label: 'Mood (avg)',
-      data: rollingAvg(combined, 7),
-      borderColor: accent,
-      backgroundColor: 'transparent',
-      tension: 0.3, pointRadius: 0, borderWidth: 2,
-      yAxisID: 'yMood', spanGaps: true,
-    });
-    if (hasSleep) datasets.push({
-      label: 'Sleep score',
-      data: sleepAligned,
-      borderColor: purple,
-      backgroundColor: 'transparent',
-      tension: 0.3, pointRadius: 0, borderWidth: 2, borderDash: [4, 3],
-      yAxisID: 'ySleep', spanGaps: true,
-    });
-
-    const MOOD_LABELS = ['','😫','😕','😐','🙂','😄'];
-    makeChart('chart-mood-sleep', {
-      type: 'line',
-      data: { labels: d.dates, datasets },
-      options: {
-        ...def,
-        scales: {
-          x: def.scales.x,
-          yMood: {
-            ...def.scales.y,
-            position: 'left',
-            min: 0.8, max: 5.2,
-            ticks: { ...def.scales.y.ticks, stepSize: 1, callback: v => MOOD_LABELS[Math.round(v)] || '' },
-          },
-          ySleep: {
-            ...def.scales.y,
-            position: 'right',
-            min: 0, max: 100,
-            grid: { drawOnChartArea: false },
-            ticks: { ...def.scales.y.ticks, callback: v => v },
-          },
-        },
-      },
-    });
-  }
-
-  async function loadCheckinData(days) {
-    try {
-      const res = await fetch(`/api/analytics/checkin?days=${days}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      renderMood(data);
-      renderCompletion(data);
-      renderMoodSleep(data);
-    } catch (err) {
-      console.error('Checkin analytics error:', err);
-      const el = document.getElementById('load-mood');
-      if (el) el.innerHTML = `<div class="error-msg">⚠ ${err.message}</div>`;
-      ['completion', 'mood-sleep'].forEach(id => {
-        const el2 = document.getElementById(`load-${id}`);
-        if (el2) el2.innerHTML = `<div class="error-msg">⚠ ${err.message}</div>`;
-      });
-    }
-  }
-
   let currentData = null;
 
   async function loadData(days) {
@@ -778,8 +527,6 @@
       console.error('Health analytics error:', err);
       ['weight','sleep','hrv','bb','stress','vo2','steps','hydration','overnight'].forEach(id => showError(id, err.message));
     }
-    loadCheckinData(days);
-    loadActivityTrends();
   }
 
   function renderAll(data) {
@@ -800,7 +547,7 @@
 
   function reload() {
     const days = document.getElementById('days-select').value;
-    ['weight','sleep','hrv','bb','stress','vo2','steps','hydration','overnight','mood'].forEach(id => {
+    ['weight','sleep','hrv','bb','stress','vo2','steps','hydration','overnight'].forEach(id => {
       const el = document.getElementById('load-' + id);
       if (el) { el.style.display = 'flex'; }
       if (charts['chart-' + id]) { charts['chart-' + id].destroy(); delete charts['chart-' + id]; }
@@ -808,54 +555,18 @@
     loadData(days);
   }
 
-  async function loadActivityTrends() {
-    try {
-      const res = await fetch('/api/analytics/goals');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.error || !data.history) throw new Error(data.error || 'No history');
-      renderActivityTrends(data.history);
-    } catch (err) {
-      ['cycling','running','hours','count','elev'].forEach(k => {
-        const el = document.getElementById('load-act-' + k);
-        if (el) el.innerHTML = `<span style="color:var(--text-muted);font-size:0.8rem">No data</span>`;
-      });
-    }
-  }
-
-  function shortWeek(isoDate) {
-    const d = new Date(isoDate + 'T00:00:00');
-    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  }
-
-  function renderActivityTrends(history) {
-    if (!history || !history.length) return;
-    const labels = history.map(w => shortWeek(w.week_start));
-    const def = chartDefaults();
-
-    const barOpts = (yLabel) => ({
-      ...def,
-      plugins: { ...def.plugins, legend: { display: false } },
-      scales: { ...def.scales, y: { ...def.scales.y, beginAtZero: true, title: { display: true, text: yLabel, color: cssVar('--text-muted'), font: { size: 10 } } } },
-    });
-
-    const makeBar = (id, loadId, vals, color, yLabel) => {
-      const el = document.getElementById('load-' + loadId);
-      if (el) el.style.display = 'none';
-      makeChart('chart-' + id, {
-        type: 'bar',
-        data: { labels, datasets: [{ data: vals, backgroundColor: color, barPercentage: 0.75, borderRadius: 3 }] },
-        options: barOpts(yLabel),
-      });
-    };
-
-    makeBar('act-cycling', 'act-cycling', history.map(w => w.cycling_km || 0), isDark() ? 'rgba(0,200,255,0.65)' : 'rgba(0,127,168,0.65)', 'km');
-    makeBar('act-running', 'act-running', history.map(w => w.running_km || 0), isDark() ? 'rgba(0,224,155,0.65)' : 'rgba(0,180,120,0.65)', 'km');
-    makeBar('act-hours', 'act-hours', history.map(w => w.hours || 0), isDark() ? 'rgba(155,109,255,0.65)' : 'rgba(120,80,200,0.65)', 'hrs');
-    makeBar('act-count', 'act-count', history.map(w => w.activity_count || 0), isDark() ? 'rgba(255,184,48,0.65)' : 'rgba(200,140,0,0.65)', 'sessions');
-    makeBar('act-elev', 'act-elev', history.map(w => w.elevation_m || 0), isDark() ? 'rgba(255,79,31,0.65)' : 'rgba(200,60,20,0.65)', 'm');
-  }
-
   document.addEventListener('DOMContentLoaded', () => loadData(document.getElementById('days-select').value));
+
+  // Where the weight and the basics stand, before any charts.
+  api('/api/today').then(d => {
+    const w = d.weight, sign = n => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+    $('body-top').innerHTML = `
+      <section class="card"><h2>Weight</h2>${w ? `<div class="trio"><div><b class="num">${w.kg} kg</b><span>7-day average</span></div><div><b class="num">${w.to_go_kg} kg</b><span>to ${w.target_kg} kg</span></div>
+        <div><b class="num">${w.rate_kg_week == null ? '—' : sign(w.rate_kg_week)}</b><span>kg a week</span></div></div>
+        <p class="sub">${esc(w.note)}${w.goal_date ? ` At this pace you're there around ${day(w.goal_date, {day: 'numeric', month: 'long'})}.` : ''}</p>`
+        : `<p class="sub">No weigh-in this week. Step on the scales a few mornings a week, or add your weight in Garmin Connect.</p>`}</section>
+      <section class="card"><h2>Health basics, last 7 days</h2>${d.basics.map(b => `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between;gap:1rem"><span>${esc(b.label)}</span>
+        <span><span class="num">${esc(b.have)}</span> <span class="sub">/ ${esc(b.goal)}</span></span></div>${b.pct == null ? '' : `<div class="bar"><i class="${b.pct >= 100 ? 'full' : ''}" style="width:${b.pct}%"></i></div>`}</div>`).join('')}</section>`;
+  }).catch(e => { $('body-top').innerHTML = `<div class="card">${esc(e.message)}</div>`; });
 </script>
 {% endblock %}

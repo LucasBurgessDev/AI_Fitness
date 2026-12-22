@@ -5,7 +5,7 @@
 <style>
   main.settings-main {
     flex: 1;
-    max-width: 700px;
+    max-width: var(--page);
     width: 100%;
     margin: 1.75rem auto;
     padding: 0 1rem 4rem;
@@ -298,6 +298,7 @@
     <div id="memory-filters" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-bottom:0.9rem;"></div>
     <div id="memory-list"><div style="display:flex;align-items:center;gap:0.5rem;color:var(--text-muted);font-size:0.84rem"><div class="spinner"></div> Loading…</div></div>
   </div>
+  <p style="margin:1.5rem 0;text-align:center"><a href="/logout" class="btn-cancel">Sign out</a></p>
 </main>
 {% endblock %}
 
@@ -362,6 +363,7 @@
     const reg = await navigator.serviceWorker.ready;
     const existing = await reg.pushManager.getSubscription();
     if (existing) {
+      localStorage.setItem('cc-push-off', '1');
       await existing.unsubscribe();
       await fetch('/api/push/unsubscribe', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({endpoint: existing.endpoint}) });
       notifBtn.textContent = 'Enable notifications'; testBtn.disabled = true;
@@ -369,6 +371,7 @@
     }
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') { setStatus('Permission denied. Allow notifications in browser settings.', false); return; }
+    localStorage.removeItem('cc-push-off');
     const resp = await fetch('/api/push/vapid-key');
     const { publicKey } = await resp.json();
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey) });

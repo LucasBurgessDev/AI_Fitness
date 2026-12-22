@@ -587,6 +587,35 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
     return {"targets": targets, "done": done, "suggestions": sorted(out, key=lambda s: s["date"])}
 
 
+def week_days(today: date, plan_sessions: list[dict], activities: list[dict], suggestions: list[dict],
+              today_sessions: list[dict]) -> list[dict]:
+    """Monday to Sunday as one list: what happened, what's planned and what the app
+    suggests adding. today_sessions is today's list after the verdict adjusted it."""
+    monday = today - timedelta(days=today.weekday())
+    out = []
+    for i in range(7):
+        d = monday + timedelta(days=i)
+        iso = d.isoformat()
+        acts = [a for a in activities if str(a["date"])[:10] == iso]
+        items = [{"state": "done", "sport": sport(a["activity_type"]), "title": a.get("title") or "Activity",
+                  "km": round((a.get("distance_m") or 0) / 1000, 1),
+                  "minutes": round((a.get("duration_s") or 0) / 60), "how": ""} for a in acts]
+        todo = today_sessions if d == today else [
+            s for s in plan_sessions if s["date"] == iso and s.get("session_type") != "rest"
+        ] + [s for s in suggestions if s["date"] == iso]
+        for s in todo:
+            if s.get("status") == "completed":
+                continue  # already listed as the activity that completed it
+            items.append({
+                "state": "missed" if s.get("status") == "missed" or d < today else "suggested" if "status" not in s else "planned",
+                "sport": s.get("kind") or session_sport(s), "title": s["title"], "km": None,
+                "minutes": s.get("target_duration_min") or s.get("minutes"),
+                "how": " ".join(x for x in (s.get("description") or s.get("how"), s.get("note")) if x),
+            })
+        out.append({"date": iso, "items": items})
+    return out
+
+
 # ── Fuelling ─────────────────────────────────────────────────────────────────
 
 # ASSUMPTION: carbs g/kg from general endurance-sport ranges.

@@ -227,3 +227,32 @@ def test_day_type():
     assert du.day_type(TODAY, [session(TODAY, "easy_run", mins=30)], []) == "easy"
     assert du.day_type(TODAY, [session(TODAY)], []) == "hard"
     assert du.day_type(TODAY, [], [race(TODAY + timedelta(days=1))]) == "eve"
+
+
+def test_week_days_lists_each_session_once():
+    today = date(2027, 3, 3)  # a Wednesday
+    plan = [
+        {"id": "a", "date": "2027-03-02", "session_type": "easy_run", "discipline": "running", "title": "Easy run",
+         "status": "completed", "target_duration_min": 30, "description": "Chatty pace."},
+        {"id": "b", "date": "2027-03-01", "session_type": "easy_run", "discipline": "running", "title": "Skipped run",
+         "status": "missed", "target_duration_min": 30, "description": ""},
+        {"id": "c", "date": "2027-03-05", "session_type": "long_run", "discipline": "running", "title": "Long run",
+         "status": "pending", "target_duration_min": 60, "description": ""},
+        {"id": "d", "date": "2027-03-06", "session_type": "rest", "discipline": "running", "title": "Rest", "status": "pending"},
+    ]
+    acts = [{"activity_id": "1", "activity_type": "running", "date": "2027-03-02", "title": "Morning Run",
+             "distance_m": 5000, "duration_s": 1800}]
+    ride = {"date": "2027-03-03", "kind": "ride", "title": "Easy ride", "minutes": 45, "how": "Spin."}
+    days = du.week_days(today, plan, acts, [ride], [ride])
+    assert [d["date"] for d in days][::6] == ["2027-03-01", "2027-03-07"]
+    assert [[(i["state"], i["title"]) for i in d["items"]] for d in days] == [
+        [("missed", "Skipped run")], [("done", "Morning Run")], [("suggested", "Easy ride")], [],
+        [("planned", "Long run")], [], []]
+
+
+def test_week_days_shows_todays_adjusted_list_not_the_original():
+    today = date(2027, 3, 3)
+    plan = [{"id": "a", "date": "2027-03-03", "session_type": "tempo_run", "discipline": "running", "title": "Tempo",
+             "status": "pending", "target_duration_min": 40, "description": ""}]
+    days = du.week_days(today, plan, [], [], [])  # verdict was rest, so today's list is empty
+    assert days[2]["items"] == []

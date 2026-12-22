@@ -10,7 +10,7 @@
   .page-main {
     flex: 1;
     padding: 1.5rem;
-    max-width: 1280px;
+    max-width: var(--page);
     margin: 0 auto;
     width: 100%;
   }
@@ -93,7 +93,7 @@
 {% block content %}
 <div class="page-main">
   <div class="toolbar">
-    <h2>Training</h2>
+    <h2>All training</h2>
     <select class="days-select" id="days-select" onchange="reload()">
       <option value="30">Last 30 days</option>
       <option value="60">Last 60 days</option>
@@ -128,18 +128,18 @@
 
   <div class="chart-grid">
     <div class="chart-card full-width">
-      <div class="chart-title">Weekly Training Load</div>
+      <div class="chart-title">Hours and activities a week</div>
       <div class="chart-wrap"><div class="loading-state" id="load-weekly"><div class="spinner"></div> Loading…</div><canvas id="chart-weekly"></canvas></div>
     </div>
   </div>
 
   <div class="chart-grid">
     <div class="chart-card">
-      <div class="chart-title">HR Zone Distribution</div>
+      <div class="chart-title">Time in heart rate zones</div>
       <div class="chart-wrap"><div class="loading-state" id="load-hrz"><div class="spinner"></div> Loading…</div><canvas id="chart-hrz"></canvas></div>
     </div>
     <div class="chart-card">
-      <div class="chart-title">Activity Type Breakdown</div>
+      <div class="chart-title">What you did</div>
       <div class="chart-wrap"><div class="loading-state" id="load-types"><div class="spinner"></div> Loading…</div><canvas id="chart-types"></canvas></div>
     </div>
   </div>
@@ -267,7 +267,7 @@
     });
   }
 
-  const ZONE_LABELS = ['Z5 VO₂ Max', 'Z4 Threshold', 'Z3 Tempo', 'Z2 Endurance', 'Z1 Recovery'];
+  const ZONE_LABELS = ['5 Flat out', '4 Hard', '3 Steady', '2 Easy', '1 Very easy'];
   const ZONE_COLORS = ['#FF4F1F', '#FFB830', '#00E09B', '#00C8FF', '#2E4A6A'];
   const ZONE_COLORS_ALPHA = ['rgba(255,79,31,0.7)', 'rgba(255,184,48,0.7)', 'rgba(0,224,155,0.7)', 'rgba(0,200,255,0.7)', 'rgba(46,74,106,0.7)'];
 
