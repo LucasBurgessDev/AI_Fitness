@@ -72,7 +72,7 @@
       <section class="card"><h2>Garmin setup</h2><ul class="setup"><li><b>Coach plan now:</b> ${esc(S.phase.garmin)}</li>
         <li><b>Bricks:</b> record the ride on your bike computer. Save it, then start a run on the watch straight away.</li>
         <li><b>Race day:</b> if your watch has a multisport or duathlon profile, use it. If not, record run, ride and run separately, and this page rebuilds your splits and transitions from the gaps.</li>
-        <li><b>Recording a ride on both devices</b> is fine. The Today, Season and Running pages count it once.</li></ul></section>
+        <li><b>Recording a ride on both devices</b> is fine. Training, Races and Running count it once.</li></ul></section>
       ${past.map(raceHtml).join('')}`;
     $('add').onclick = () => open_();
     document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => open_(S.races.find(r => r.id === b.dataset.edit)));

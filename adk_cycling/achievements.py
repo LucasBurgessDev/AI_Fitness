@@ -1,147 +1,176 @@
 """
-Rule-based goal-hit detection for weekly KPI rings and streaks.
+Achievements, worked out from the history itself.
 
-Pure logic, no I/O — the caller is responsible for loading/saving the
-`achievement_state` blob (persisted in profile.json) and for writing the
-returned achievements to the coaching log / push notifications.
-
-State shape:
-{
-    "initialized": bool,
-    "kpi_hits": {kpi_key: {"period": str, "hit": bool}},
-    "streak_bests": {streak_key: {"value": int, "date": str}},
-}
-
-`streak_bests` is the single persistent badge per streak type — the largest
-streak ever reached and the date it was set. It's overwritten in place when a
-new, larger streak is reached; it does not accumulate a history entry per PB,
-so a badge for a broken-and-later-rebeaten streak just gets replaced with the
-new record rather than stacking a second badge next to it. (Older state blobs
-store a bare int here instead of a dict — `_streak_best_value` tolerates both.)
+Pure logic, no I/O. Nothing here depends on saved progress: every medal and its date
+is recomputed from activities, watch data, check-ins and food logs, so a lost or
+overwritten file can't wipe a record. season_data.get_achievements() does the reading;
+app.py keeps a small list of what has already been announced.
 """
 from __future__ import annotations
 
-from typing import Any
+from datetime import date, timedelta
+from typing import Any, Callable, Iterable, Optional
 
-# weekly_hours is intentionally excluded — mirrors goals.html's KPI_META,
-# which drops it because the user prefers not to see it as a KPI ring.
-# weekly_active_days is a real KPI ring on the goals page (see goals.html's own
-# KPI_META) but is deliberately left out here — the user doesn't want it to
-# fire achievements/badges, just track as an ordinary weekly goal.
-KPI_META: dict[str, dict[str, Any]] = {
-    "weekly_cycling_km":   {"icon": "🚴", "label": "Weekly Cycling Goal", "unit": "km", "is_target": False},
-    "weekly_running_km":   {"icon": "🏃", "label": "Weekly Running Goal", "unit": "km", "is_target": False},
-    "weekly_steps":        {"icon": "👟", "label": "Weekly Steps Goal", "unit": "steps", "is_target": False},
-    "target_weight_kg":    {"icon": "⚖️", "label": "Weight Target", "unit": "kg", "is_target": True},
-    "target_body_fat_pct": {"icon": "📉", "label": "Body Fat Target", "unit": "%", "is_target": True},
-}
+import duathlon as du
 
-STREAK_META: dict[str, dict[str, str]] = {
-    "active_days": {"icon": "🔥", "label": "Active Days Streak"},
-    "sleep_goal":  {"icon": "🔥", "label": "Sleep Goal Streak"},
-    "step_goal":   {"icon": "🔥", "label": "Steps Streak"},
-    "checkin":     {"icon": "🔥", "label": "Check-in Streak"},
-}
+STREAK_TIERS = [3, 7, 14, 30, 60, 100, 200, 365]
+WEIGHT_FROM = "2026-12-01"  # when this attempt started; earlier lows don't count towards it
 
-_ACTUALS_KEY = {
-    "weekly_cycling_km": "cycling_km_adjusted",
-    "weekly_running_km": "running_km_adjusted",
-    "weekly_steps": "steps",
+WEEKLY_GOALS = {
+    "weekly_cycling_km": {"label": "Weekly cycling goal", "unit": "km", "actual": "cycling_km_adjusted"},
+    "weekly_running_km": {"label": "Weekly running goal", "unit": "km", "actual": "running_km_adjusted"},
+    "weekly_steps": {"label": "Weekly steps goal", "unit": "steps", "actual": "steps"},
 }
 
 
-def _streak_best_value(entry: Any) -> int:
-    """streak_bests entries used to be bare ints; tolerate both shapes."""
-    if isinstance(entry, dict):
-        return int(entry.get("value") or 0)
-    return int(entry or 0)
+def _d(s: Any) -> date:
+    return date.fromisoformat(str(s)[:10])
 
 
-def _kpi_hit(key: str, meta: dict[str, Any], target: float, actual: float | None) -> bool:
-    if target <= 0 or actual is None:
-        return False
-    if meta["is_target"]:
-        return abs(actual - target) < 0.1
-    return actual >= target
+def streak(days: Iterable[Any], today: date) -> dict[str, Any]:
+    """Current and longest run of consecutive days, and when each length was first
+    reached. Today only ever helps: until it's over, a missing today isn't a miss."""
+    have = {_d(d) for d in days}
+    reached: dict[int, str] = {}
+    best = run = 0
+    prev: Optional[date] = None
+    for d in sorted(x for x in have if x <= today):
+        run = run + 1 if prev and d - prev == timedelta(days=1) else 1
+        if run > best:
+            best = run
+            reached[run] = d.isoformat()
+        prev = d
+    current = run if prev and (today - prev).days <= 1 else 0
+    return {"current": current, "best": best, "reached": reached}
 
 
-def evaluate(
-    kpis: dict[str, Any],
-    actuals: dict[str, Any],
-    weight_latest: dict[str, Any] | None,
-    streaks: dict[str, Any],
-    week_start: str,
-    today_iso: str,
-    state: dict[str, Any] | None,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Detect newly-crossed goal thresholds and new-best streaks.
-
-    Returns (new_achievements, updated_state). `state` may be None/empty on
-    first run — in that case bests are seeded silently (no achievements are
-    emitted) so a fresh deploy doesn't instantly "celebrate" every
-    already-existing streak/goal.
-    """
-    state = state or {}
-    seeding = not state.get("initialized")
-    kpi_hits = dict(state.get("kpi_hits", {}))
-    streak_bests = dict(state.get("streak_bests", {}))
-    achievements: list[dict[str, Any]] = []
-
-    for key, meta in KPI_META.items():
-        cfg = kpis.get(key) or {}
-        if not cfg.get("enabled"):
-            continue
-        target = float(cfg.get("target") or 0)
-
-        if meta["is_target"]:
-            actual = (weight_latest or {}).get(
-                "weight_kg" if key == "target_weight_kg" else "body_fat_pct"
-            )
-            period = today_iso
-        else:
-            actual = actuals.get(_ACTUALS_KEY[key])
-            period = week_start
-
-        hit = _kpi_hit(key, meta, target, actual)
-        prev = kpi_hits.get(key) or {}
-        prev_hit = bool(prev.get("hit")) if prev.get("period") == period else False
-
-        if hit and not prev_hit and not seeding:
-            achievements.append({
-                "type": "kpi",
-                "is_target": meta["is_target"],
-                "key": key,
-                "icon": meta["icon"],
-                "label": meta["label"],
-                "value": actual,
-                "target_or_best": target,
-                "unit": meta["unit"],
-            })
-        kpi_hits[key] = {"period": period, "hit": hit}
-
-    for key, meta in STREAK_META.items():
-        current = int((streaks.get(key) or {}).get("current") or 0)
-        prev_best = _streak_best_value(streak_bests.get(key))
-        if current > prev_best:
-            if not seeding and prev_best > 0:
-                achievements.append({
-                    "type": "streak",
-                    "key": key,
-                    "icon": meta["icon"],
-                    "label": meta["label"],
-                    "value": current,
-                    "target_or_best": prev_best,
-                    "unit": "days",
-                    "date": today_iso,
-                })
-            # Overwrite, don't accumulate — this is the one badge for this
-            # streak type, so a later PB (even after the streak broke in
-            # between) replaces the old value/date rather than adding to it.
-            streak_bests[key] = {"value": current, "date": today_iso}
-
-    updated_state = {
-        "initialized": True,
-        "kpi_hits": kpi_hits,
-        "streak_bests": streak_bests,
+def _family(key: str, group: str, title: str, unit: str, tiers: list[float], value: float,
+            earned: dict[float, str], pct: Optional[Callable[[float], float]] = None, how: str = "") -> dict[str, Any]:
+    left = [t for t in tiers if t not in earned]
+    nxt = left[0] if left else None
+    done = 0 if nxt is None else (pct(nxt) if pct else value / nxt)
+    return {
+        "key": key, "group": group, "title": title, "unit": unit, "how": how,
+        "value": round(value, 1),
+        "tiers": [{"id": f"{key}:{t:g}", "tier": t, "date": earned.get(t)} for t in tiers],
+        "next": nxt, "pct": max(0, min(99, int(done * 100))) if nxt is not None else 100,
     }
-    return achievements, updated_state
+
+
+def _total(rows: list[tuple[str, float]], tiers: list[float]) -> tuple[float, dict[float, str]]:
+    total, earned = 0.0, {}
+    for day, amount in sorted(rows):
+        total += amount
+        for t in tiers:
+            if t not in earned and total >= t:
+                earned[t] = day
+    return total, earned
+
+
+def _longest(rows: list[tuple[str, float]], tiers: list[float]) -> tuple[float, dict[float, str]]:
+    best, earned = 0.0, {}
+    for day, amount in sorted(rows):
+        best = max(best, amount)
+        for t in tiers:
+            if t not in earned and amount >= t:
+                earned[t] = day
+    return best, earned
+
+
+def _weight(rows: list[tuple[str, float]], target: float) -> Optional[dict[str, Any]]:
+    """Uses the average of the last three weigh-ins (within three weeks), so one light
+    morning doesn't earn anything. Weigh-ins come once or twice a week."""
+    rows = sorted(r for r in rows if r[0] >= WEIGHT_FROM)
+    avg = [(c[0], (a[1] + b[1] + c[1]) / 3) for a, b, c in zip(rows, rows[1:], rows[2:])
+           if (_d(c[0]) - _d(a[0])).days <= 21]
+    if not avg or avg[0][1] <= target:
+        return None
+    start, now = avg[0][1], avg[-1][1]
+    step = int(start) - 1
+    tiers = [float(t) for t in range(step - step % 2, int(target), -2) if t > target] + [float(target)]
+    earned = {t: next(d for d, kg in avg if kg <= t) for t in tiers if any(kg <= t for _, kg in avg)}
+    return _family("weight", "Health", "Weight", "kg", tiers, now, earned, lambda t: (start - now) / (start - t),
+                   "The average of your last three weigh-ins")
+
+
+def collection(acts: list[dict], stats: list[dict], checkin_days: list[Any], food_days: list[Any],
+               goal_weeks: list[tuple[str, str]], races: list[dict], target_kg: float, today: date) -> dict[str, Any]:
+    """`stats` rows: date, steps, step_goal, sleep_total_hr, weight_lbs.
+    `goal_weeks`: (goal key, date it was hit)."""
+    iso = today.isoformat()
+    by = lambda kind: [a for a in acts if du.sport(a.get("activity_type")) == kind]
+    km = lambda rows: [(str(a["date"])[:10], (a.get("distance_m") or 0) / 1000) for a in rows]
+    ones = lambda days: [(str(d)[:10], 1.0) for d in days]
+    runs, rides = km(by("run")), km(by("ride"))
+    finished = [r["date"] for r in races if r["date"] <= iso
+                and du.stitch_race([a for a in acts if str(a["date"])[:10] == r["date"]])]
+    weeks = {}
+    for key, day in sorted(goal_weeks, key=lambda g: g[1]):
+        d = _d(day)
+        weeks.setdefault((key, d - timedelta(days=d.weekday())), str(day)[:10])
+
+    out = []
+    for key, title, unit, tiers, how, fn, rows in (
+        ("races", "Duathlons finished", "", [1, 3, 5, 10], "Counted from your race calendar and recordings", _total, ones(finished)),
+        ("longest_run", "Longest run", "km", [3, 5, 8, 10, 15, 21.1], "In one go", _longest, runs),
+        ("longest_ride", "Longest ride", "km", [20, 40, 60, 80, 100, 160], "In one go", _longest, rides),
+        ("bricks", "Bricks", "", [1, 5, 10, 20, 40], "A ride with a run straight after", _total,
+         ones(b["date"] for b in du.find_bricks(acts))),
+        ("run_total", "Running distance", "km", [25, 50, 100, 250, 500, 1000], "All your runs added up", _total, runs),
+        ("ride_total", "Cycling distance", "km", [500, 1000, 2500, 5000, 10000, 20000], "All your rides added up", _total, rides),
+        ("strength", "Strength sessions", "", [1, 10, 25, 50, 100], "Recorded on your watch", _total,
+         ones(a["date"] for a in by("strength"))),
+    ):
+        value, earned = fn(rows, tiers)
+        out.append(_family(key, "Training", title, unit, tiers, value, earned, how=how))
+
+    if (w := _weight([(str(r["date"])[:10], float(r["weight_lbs"]) / 2.20462) for r in stats if r.get("weight_lbs")], target_kg)):
+        out.append(w)
+    value, earned = _total(ones(weeks.values()), [1, 5, 10, 25, 50, 100])
+    out.append(_family("goals", "Health", "Weekly goals hit", "", [1, 5, 10, 25, 50, 100], value, earned,
+                       how="Cycling, running and steps goals"))
+    food = {str(d)[:10] for d in food_days}
+    value, earned = _total(ones(food), [10, 50, 100, 200, 365])
+    out.append(_family("food", "Health", "Days of food logged", "", [10, 50, 100, 200, 365], value, earned,
+                       how="Any day with calories entered"))
+
+    streaks = {}
+    for key, title, how, days in (
+        ("active_days", "Active days in a row", "Any recorded activity", [a["date"] for a in acts]),
+        ("sleep_goal", "Good sleep in a row", "Seven hours or more", [r["date"] for r in stats if (r.get("sleep_total_hr") or 0) >= 7]),
+        ("step_goal", "Step goal in a row", "Your watch's daily goal", [r["date"] for r in stats if r.get("steps") and r.get("step_goal") and r["steps"] >= r["step_goal"]]),
+        ("checkin", "Check-ins in a row", "Morning or evening", checkin_days),
+    ):
+        s = streak(days, today)
+        streaks[key] = {"current": s["current"], "best": s["best"]}
+        fam = _family(f"streak_{key}", "Streaks", title, "days", STREAK_TIERS, s["current"],
+                      {t: s["reached"][t] for t in STREAK_TIERS if t in s["reached"]}, how=how)
+        out.append({**fam, "best": s["best"]})
+
+    medals = [{"id": t["id"], "tier": t["tier"], "date": t["date"], "title": f["title"], "unit": f["unit"], "key": f["key"]}
+              for f in out for t in f["tiers"] if t["date"]]
+    medals.sort(key=lambda m: (m["date"], m["tier"]), reverse=True)
+    # Nearest first, but only things already under way.
+    close = sorted((f for f in out if f["next"] is not None and f["pct"] > 0), key=lambda f: -f["pct"])
+    return {
+        "families": out, "medals": medals, "streaks": streaks,
+        "earned": len(medals), "total": sum(len(f["tiers"]) for f in out),
+        "next_up": [f["key"] for f in close[:3]],
+    }
+
+
+def weekly_hits(kpis: dict[str, Any], actuals: dict[str, Any], week_start: str) -> list[dict[str, Any]]:
+    """Weekly goals met so far this week. The id is stable for the week."""
+    hits = []
+    for key, meta in WEEKLY_GOALS.items():
+        cfg = kpis.get(key) or {}
+        target, actual = float(cfg.get("target") or 0), actuals.get(meta["actual"])
+        if cfg.get("enabled") and target > 0 and actual is not None and actual >= target:
+            hits.append({"id": f"week:{key}:{week_start}", "key": key, "label": meta["label"],
+                         "unit": meta["unit"], "value": actual, "target": target})
+    return hits
+
+
+def medal_text(m: dict[str, Any]) -> str:
+    n = f"{m['tier']:,.0f}" if float(m["tier"]).is_integer() else f"{m['tier']:g}"
+    return f"{m['title']}: {n}{' ' + m['unit'] if m['unit'] else ''}"

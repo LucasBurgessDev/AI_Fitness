@@ -1,580 +1,125 @@
 {% extends "base.html" %}
-{% block title %}Calories · Health Coach{% endblock %}
-
-{% block head_extra %}
-<script src="/static/chart.min.js"></script>
-{% endblock %}
-
-{% block page_style %}
+{% block title %}Food · Health Coach{% endblock %}
+{% block head_extra %}<script src="/static/chart.min.js"></script>{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}
 <style>
-  .cal-main { flex: 1; max-width: 920px; margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
-  .cal-title { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 1.5rem; }
-
-  /* ── Date nav ── */
-  .date-nav {
-    display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.5rem;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-    padding: 0.45rem 0.7rem; width: fit-content;
-  }
-  .date-nav-btn {
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
-    color: var(--text-muted); cursor: pointer; font-size: 1rem; line-height: 1;
-    padding: 0.2rem 0.5rem; transition: color 0.15s, background 0.15s;
-  }
-  .date-nav-btn:hover { color: var(--text); }
-  .date-nav-label { font-family: 'JetBrains Mono', monospace; font-size: 0.88rem; font-weight: 600; color: var(--text); min-width: 130px; text-align: center; }
-  .date-nav-today { font-size: 0.75rem; color: var(--accent); cursor: pointer; font-weight: 600; }
-
-  /* ── Day summary strip ── */
-  .day-strip {
-    display: grid; grid-template-columns: repeat(6, 1fr); gap: 1rem; margin-bottom: 1.5rem;
-  }
-  .day-card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    box-shadow: var(--shadow); padding: 1rem 1.15rem;
-    display: flex; flex-direction: column; gap: 0.25rem;
-  }
-  .day-card-label { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
-  .day-card-val { font-family: 'JetBrains Mono', monospace; font-size: 1.75rem; font-weight: 700; letter-spacing: -0.04em; line-height: 1.1; }
-  .day-card-sub { font-size: 0.72rem; color: var(--text-muted); }
-  .surplus { color: var(--watts); }
-  .deficit { color: var(--green); }
-
-  /* ── Rolling balance ── */
-  .balance-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 0.85rem; }
-  .balance-message {
-    font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1.5rem;
-    padding: 0 0.1rem;
-  }
-
-  /* ── Entry form ── */
-  .entry-card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-    box-shadow: var(--shadow); padding: 1.15rem; margin-bottom: 1.5rem;
-    display: flex; align-items: flex-end; gap: 0.85rem; flex-wrap: wrap;
-  }
-  .entry-field { display: flex; flex-direction: column; gap: 0.3rem; flex: 1; min-width: 120px; }
-  .entry-field label { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
-  .entry-field input, .entry-field textarea {
-    padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: 8px;
-    font-size: 0.95rem; font-family: 'JetBrains Mono', monospace; color: var(--text);
-    background: var(--surface-2); outline: none; transition: border-color 0.15s; width: 100%;
-  }
-  .entry-field input:focus, .entry-field textarea:focus { border-color: var(--accent); }
-  .entry-field textarea { font-family: inherit; resize: none; font-size: 0.88rem; }
-  .btn-save-entry {
-    padding: 0.55rem 1.2rem; border-radius: 8px; border: none;
-    background: var(--accent); color: var(--ground); font-size: 0.88rem;
-    font-weight: 700; cursor: pointer; white-space: nowrap; transition: opacity 0.15s;
-    align-self: flex-end;
-  }
-  .btn-save-entry:hover { opacity: 0.85; }
-  .btn-save-entry:disabled { opacity: 0.4; }
-  .entry-saved { font-size: 0.8rem; color: var(--green); font-weight: 600; align-self: flex-end; padding-bottom: 0.1rem; display: none; }
-
-  /* ── Period tabs ── */
-  .period-tabs { display: flex; gap: 0.4rem; margin-bottom: 1rem; }
-  .period-tab {
-    padding: 0.35rem 0.85rem; border-radius: 7px; border: 1px solid var(--border);
-    font-size: 0.8rem; font-weight: 600; cursor: pointer;
-    background: var(--surface-2); color: var(--text-muted);
-    transition: background 0.15s, color 0.15s;
-  }
-  .period-tab.active { background: var(--accent); color: var(--ground); border-color: var(--accent); }
-
-  /* ── Chart grid ── */
-  .chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
-  @media (max-width: 600px) { .chart-grid { grid-template-columns: 1fr; } .day-strip { grid-template-columns: 1fr 1fr; } }
-  @media (max-width: 380px) { .day-strip { grid-template-columns: 1fr 1fr; } }
-  .chart-card {
-    background: var(--surface); border-radius: 12px; border: 1px solid var(--border);
-    box-shadow: var(--shadow); padding: 1rem 1.1rem;
-  }
-  .chart-card.full { grid-column: 1 / -1; }
-  .chart-title { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 0.75rem; }
-  .chart-wrap { height: 200px; position: relative; }
-  .chart-wrap.tall { height: 260px; }
-
-  /* ── Loading ── */
-  .loading-state { display: flex; align-items: center; justify-content: center; padding: 3rem; color: var(--text-muted); gap: 0.5rem; }
-  .spinner { width: 18px; height: 18px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-
-  /* ── History table ── */
-  .history-card { background: var(--surface); border-radius: 12px; border: 1px solid var(--border); box-shadow: var(--shadow); overflow: hidden; margin-top: 1.25rem; }
-  .history-hdr { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
-  .history-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
-  th { background: var(--surface-2); padding: 0.45rem 0.85rem; text-align: left; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); border-bottom: 1px solid var(--border); white-space: nowrap; }
-  td { padding: 0.5rem 0.85rem; border-bottom: 1px solid var(--border); color: var(--text); white-space: nowrap; }
-  tr:last-child td { border-bottom: none; }
-  tr:hover td { background: var(--surface-2); cursor: pointer; }
-  .mono { font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; }
-  .net-surplus { color: var(--watts); font-weight: 600; }
-  .net-deficit { color: var(--green); font-weight: 600; }
-  .net-na { color: var(--text-muted); }
-</style>
-{% endblock %}
-
-{% block content %}
-<div class="cal-main">
-  <div class="cal-title">Calorie Tracking</div>
-
-  <!-- Date navigation -->
-  <div class="date-nav">
-    <button class="date-nav-btn" onclick="shiftDate(-1)">‹</button>
-    <div class="date-nav-label" id="date-label">—</div>
-    <button class="date-nav-btn" onclick="shiftDate(1)">›</button>
-    <span class="date-nav-today" onclick="goToday()">Today</span>
-  </div>
-
-  <!-- Rolling balance — one bad day doesn't undo your week -->
-  <div class="balance-strip" id="balance-strip">
-    <div class="day-card">
-      <div class="day-card-label">Last 3 Days</div>
-      <div class="day-card-val" id="balance-3d">—</div>
-      <div class="day-card-sub">rolling balance</div>
-    </div>
-    <div class="day-card">
-      <div class="day-card-label">Last 7 Days</div>
-      <div class="day-card-val" id="balance-7d">—</div>
-      <div class="day-card-sub">rolling balance</div>
-    </div>
-  </div>
-  <div class="balance-message" id="balance-message"></div>
-
-  <!-- Day summary -->
-  <div class="day-strip" id="day-strip">
-    <div class="day-card">
-      <div class="day-card-label">Burned (Garmin)</div>
-      <div class="day-card-val" id="day-burned" style="color:var(--amber)">—</div>
-      <div class="day-card-sub">kcal total from activity</div>
-    </div>
-    <div class="day-card">
-      <div class="day-card-label">Goal (Garmin)</div>
-      <div class="day-card-val" id="day-goal" style="color:var(--watts)">—</div>
-      <div class="day-card-sub">Garmin's daily calorie budget</div>
-    </div>
-    <div class="day-card">
-      <div class="day-card-label">Eaten</div>
-      <div class="day-card-val" id="day-eaten" style="color:var(--accent)">—</div>
-      <div class="day-card-sub">kcal consumed</div>
-    </div>
-    <div class="day-card">
-      <div class="day-card-label">Net (Garmin)</div>
-      <div class="day-card-val" id="day-active" style="color:var(--green)">—</div>
-      <div class="day-card-sub">active cals above BMR</div>
-    </div>
-    <div class="day-card">
-      <div class="day-card-label">Deficit</div>
-      <div class="day-card-val" id="day-net">—</div>
-      <div class="day-card-sub" id="day-net-label">burned − consumed</div>
-    </div>
-    <div class="day-card">
-      <div class="day-card-label">Macros</div>
-      <div class="day-card-val" id="day-macros" style="font-size:1.3rem">—</div>
-      <div class="day-card-sub">sugar · protein (g)</div>
-    </div>
-  </div>
-
-  <!-- Entry form -->
-  <div class="entry-card">
-    <div class="entry-field" style="max-width:180px">
-      <label>Calories eaten</label>
-      <input type="number" id="entry-cals" min="0" max="9999" step="50" placeholder="e.g. 2000" />
-    </div>
-    <div class="entry-field" style="max-width:140px">
-      <label>Sugar (g)</label>
-      <input type="number" id="entry-sugar" min="0" max="999" step="1" placeholder="e.g. 45" />
-    </div>
-    <div class="entry-field" style="max-width:140px">
-      <label>Protein (g)</label>
-      <input type="number" id="entry-protein" min="0" max="999" step="1" placeholder="e.g. 120" />
-    </div>
-    <div class="entry-field">
-      <label>Notes <span style="font-weight:400;text-transform:none;letter-spacing:0">(optional)</span></label>
-      <textarea id="entry-notes" rows="1" placeholder="What did you eat? Any comments…"></textarea>
-    </div>
-    <button class="btn-save-entry" onclick="saveEntry()">Save</button>
-    <div class="entry-saved" id="entry-saved">✓ Saved</div>
-  </div>
-
-  <!-- Period tabs + charts -->
-  <div class="period-tabs">
-    <button class="period-tab active" id="tab-daily" onclick="setPeriod('daily')">Daily (35d)</button>
-    <button class="period-tab" id="tab-weekly" onclick="setPeriod('weekly')">Weekly</button>
-    <button class="period-tab" id="tab-monthly" onclick="setPeriod('monthly')">Monthly</button>
-  </div>
-
-  <div id="charts-loading" class="loading-state"><div class="spinner"></div> Loading…</div>
-
-  <div id="charts-area" style="display:none">
-    <div class="chart-grid">
-      <div class="chart-card full">
-        <div class="chart-title" id="main-chart-title">Daily calories — last 35 days</div>
-        <div class="chart-wrap tall"><canvas id="chart-main"></canvas></div>
-      </div>
-      <div class="chart-card">
-        <div class="chart-title">Net calories (deficit = green)</div>
-        <div class="chart-wrap"><canvas id="chart-net"></canvas></div>
-      </div>
-      <div class="chart-card">
-        <div class="chart-title">Avg daily burn vs eaten</div>
-        <div class="chart-wrap"><canvas id="chart-avg"></canvas></div>
-      </div>
-    </div>
-
-    <div class="history-card">
-      <div class="history-hdr">Recent entries — click a row to edit</div>
-      <div class="history-wrap">
-        <table>
-          <thead><tr><th>Date</th><th>Burned</th><th>Goal</th><th>Eaten</th><th>Sugar (g)</th><th>Protein (g)</th><th>Net</th><th>Notes</th></tr></thead>
-          <tbody id="history-tbody"></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</div>
-{% endblock %}
-
+  .daynav { display: flex; align-items: center; justify-content: space-between; margin: -0.4rem -0.4rem 0.6rem; }
+  .daynav h2 { margin: 0; } .daynav button { width: 44px; height: 44px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+  .daynav button:hover:not(:disabled) { background: var(--surface-2); } .daynav button:disabled { opacity: 0.25; cursor: default; }
+  .left { font-size: 2.1rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; } .left small { font: 500 1rem 'Inter', sans-serif; letter-spacing: 0; color: var(--text-muted); margin-left: 0.3rem; }
+  .meter { margin-top: 0.9rem; font-size: 0.86rem; } .meter > div:first-child { display: flex; justify-content: space-between; } .meter .bar { height: 8px; border-radius: 4px; }
+  .fold summary { cursor: pointer; color: var(--accent); font-size: 0.86rem; padding: 0.6rem 0 0; list-style: none; } .fold summary::-webkit-details-marker { display: none; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-2); border-radius: 10px; padding: 3px; margin-bottom: 0.9rem; }
+  .seg button { min-height: 38px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: 500 0.86rem 'Inter', sans-serif; cursor: pointer; } .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
+  .nums { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 0.6rem; } .nums .field { margin: 0; } .nums input { font: 600 1.15rem 'JetBrains Mono', monospace; }
+  .nums input::-webkit-inner-spin-button { appearance: none; } .nums input { appearance: textfield; }
+  .go { display: flex; align-items: center; gap: 0.9rem; margin-top: 0.9rem; } .go .btn { min-height: 46px; min-width: 120px; } .go .sub { flex: 1; }
+  .gaps { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--border); font-size: 0.84rem; color: var(--text-muted); } .gaps button { min-height: 38px; }
+  .plot { position: relative; height: 200px; margin-top: 0.9rem; }
+  .dayrow { width: 100%; background: none; border: 0; border-top: 1px solid var(--border); color: var(--text); font: 0.9rem 'Inter', sans-serif; display: grid; grid-template-columns: 5.2rem 1fr auto; gap: 0.6rem; align-items: baseline; text-align: left; padding: 0.75rem 0; cursor: pointer; } .dayrow:first-of-type { border-top: 0; } .dayrow span:last-child { color: var(--text-muted); font-size: 0.84rem; }
+</style>{% endblock %}
+{% block content %}<main class="page"><div class="page-head"><h1>Food</h1></div><div id="root" class="sub">Loading your food log…</div></main>{% endblock %}
 {% block page_script %}
 <script>
-  const charts = {};
-  let _data = null;
-  let _selectedDate = null;
-  let _period = 'daily';
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const shift = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return iso(d); };
+  const n0 = v => Math.round(v).toLocaleString(), TODAY = iso(new Date()), OLDEST = shift(TODAY, -90);
+  let log = {}, fuel = null, sel = TODAY, adding = false, charts = {}, note = '';
+  const blank = {burned: null, eaten: null, sugar: null, protein: null}, at = d => log[d] || blank;
+  const name = d => d === TODAY ? 'Today' : d === shift(TODAY, -1) ? 'Yesterday' : day(d, {weekday: 'long', day: 'numeric', month: 'short'});
+  const meter = (label, have, goal, unit) => `<div class="meter"><div><span>${label}</span><span class="num">${n0(have || 0)} / ${n0(goal)}${unit}</span></div><div class="bar"><i style="width:${Math.min(100, 100 * (have || 0) / goal)}%"></i></div></div>`;
 
-  // ── Helpers ──
-  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
-  function isDark() { return document.documentElement.getAttribute('data-theme') !== 'light'; }
-  function fmtDate(d) { return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', {day:'numeric',month:'short',year:'numeric'}); }
-  function fmtShort(d) { return new Date(d + 'T00:00:00').toLocaleDateString('en-GB', {day:'numeric',month:'short'}); }
-  function toISODate(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
-
-  function today() { return toISODate(new Date()); }
-
-  function shiftDate(delta) {
-    const d = new Date(_selectedDate + 'T00:00:00');
-    d.setDate(d.getDate() + delta);
-    setSelectedDate(toISODate(d));
-  }
-  function goToday() { setSelectedDate(today()); }
-
-  function setSelectedDate(dateStr) {
-    _selectedDate = dateStr;
-    document.getElementById('date-label').textContent = fmtDate(dateStr);
-    updateDayPanel();
-  }
-
-  // Trailing rolling sum, skipping nulls — unlike a rolling average we don't gate on a
-  // minimum count, so the balance is meaningful from day 1 instead of waiting to fill window.
-  function rollingSum(arr, window) {
-    return arr.map((_, i) => {
-      let sum = null;
-      for (let j = Math.max(0, i - window + 1); j <= i; j++) {
-        if (arr[j] != null) sum = (sum || 0) + arr[j];
-      }
-      return sum;
-    });
-  }
-
-  function updateBalance() {
-    if (!_data) return;
-    const bal3 = rollingSum(_data.net_calories, 3).at(-1);
-    const bal7 = rollingSum(_data.net_calories, 7).at(-1);
-
-    for (const [id, val] of [['balance-3d', bal3], ['balance-7d', bal7]]) {
-      const el = document.getElementById(id);
-      if (val == null) {
-        el.textContent = '—'; el.className = 'day-card-val';
-      } else {
-        el.textContent = (val > 0 ? '+' : '') + val.toLocaleString();
-        el.className = 'day-card-val ' + (val > 0 ? 'deficit' : 'surplus');
-      }
+  function dayHtml() {
+    const r = at(sel);
+    let top;
+    if (sel === TODAY && fuel) {
+      const left = fuel.kcal - (r.eaten || 0);
+      top = `<div class="left num">${n0(Math.abs(left))}<small>${r.eaten == null ? 'kcal to eat today' : left >= 0 ? 'kcal left' : 'kcal over'}</small></div>
+        ${left < 0 ? '<p class="sub">One day over evens out across the week.</p>' : ''}
+        ${meter('Calories', r.eaten, fuel.kcal, '')}${meter('Protein', r.protein, fuel.protein_g, ' g')}
+        <details class="fold"><summary>Why ${n0(fuel.kcal)}?</summary><p class="sub" style="margin-top:0.4rem">${esc(fuel.label)}. ${esc(fuel.why)} That's ${n0(fuel.everyday_kcal)} for a normal day${fuel.session_kcal ? `, plus ${n0(fuel.session_kcal)} for training` : ''}${fuel.deficit_kcal ? `, minus ${n0(fuel.deficit_kcal)} to lose weight steadily` : ''}. Aim for about ${fuel.carbs_g} g of carbs.</p></details>`;
+    } else if (r.eaten == null) top = `<p class="sub">${sel === TODAY ? 'Your target appears after five full days of watch data. You can still log below.' : `Nothing logged.${r.burned ? ` You burned ${n0(r.burned)} kcal.` : ''}`}</p>`;
+    else {
+      const gap = r.burned == null || sel === TODAY ? null : r.burned - r.eaten;
+      top = `<div class="left num">${n0(r.eaten)}<small>kcal eaten</small></div><p class="sub">${gap == null ? '' : `You burned ${n0(r.burned)}, so that's ${n0(Math.abs(gap))} ${gap >= 0 ? 'under' : 'over'}. `}${r.protein != null ? `Protein ${n0(r.protein)} g. ` : ''}${r.sugar != null ? `Sugar ${n0(r.sugar)} g.` : ''}</p>`;
     }
-
-    const msgEl = document.getElementById('balance-message');
-    if (bal7 == null) {
-      msgEl.textContent = "Log a few days to see your rolling balance — one heavy day won't undo your week.";
-    } else if (bal7 >= 300) {
-      msgEl.textContent = "You're comfortably in deficit this week — nice work.";
-    } else if (bal7 >= -300) {
-      msgEl.textContent = "Pretty balanced this week — right on track, no stress.";
-    } else {
-      msgEl.textContent = "A lighter day or two will bring this back in line — one big day won't undo your progress.";
-    }
+    return `<div class="daynav"><button id="prev" aria-label="Day before" ${sel <= OLDEST ? 'disabled' : ''}>‹</button><h2>${name(sel)}</h2><button id="next" aria-label="Day after" ${sel >= TODAY ? 'disabled' : ''}>›</button></div>${top}`;
   }
 
-  function updateDayPanel() {
-    if (!_data || !_selectedDate) return;
-    updateBalance();
-    const idx = _data.dates.indexOf(_selectedDate);
-    const burned  = idx >= 0 ? _data.calories_burned[idx]  : null;
-    const goal    = idx >= 0 ? _data.calories_goal[idx]    : null;
-    const eaten   = idx >= 0 ? _data.calories_eaten[idx]   : null;
-    const active  = idx >= 0 ? _data.calories_active[idx]  : null;
-    const net     = idx >= 0 ? _data.net_calories[idx]     : null;
-    const sugar   = idx >= 0 ? _data.sugar_g[idx]          : null;
-    const protein = idx >= 0 ? _data.protein_g[idx]        : null;
-    const notes   = idx >= 0 ? _data.notes[idx]            : '';
-
-    document.getElementById('day-burned').textContent  = burned  != null ? burned.toLocaleString()  : '—';
-    document.getElementById('day-goal').textContent    = goal    != null ? goal.toLocaleString()    : '—';
-    document.getElementById('day-eaten').textContent   = eaten   != null ? eaten.toLocaleString()   : '—';
-    document.getElementById('day-active').textContent  = active  != null ? active.toLocaleString()  : '—';
-    document.getElementById('day-macros').textContent  = (sugar != null || protein != null)
-      ? `${sugar != null ? sugar : '—'}g · ${protein != null ? protein : '—'}g`
-      : '—';
-
-    const netEl = document.getElementById('day-net');
-    const netLbl = document.getElementById('day-net-label');
-    if (net != null) {
-      const inDeficit = net > 0; // burned > eaten = caloric deficit = good
-      netEl.textContent = (inDeficit ? '+' : '') + net.toLocaleString();
-      netEl.className = 'day-card-val ' + (inDeficit ? 'deficit' : 'surplus');
-      netLbl.textContent = inDeficit ? 'in deficit — great!' : 'in surplus';
-    } else {
-      netEl.textContent = '—';
-      netEl.className = 'day-card-val';
-      netLbl.textContent = 'burned − consumed';
-    }
-
-    // Populate form
-    document.getElementById('entry-cals').value = eaten != null ? eaten : '';
-    document.getElementById('entry-sugar').value = sugar != null ? sugar : '';
-    document.getElementById('entry-protein').value = protein != null ? protein : '';
-    document.getElementById('entry-notes').value = notes || '';
-    document.getElementById('entry-saved').style.display = 'none';
+  function logHtml() {
+    const r = at(sel), has = r.eaten != null, add = adding && has, v = x => add || x == null ? '' : x;
+    const gaps = [1, 2, 3, 4, 5, 6].map(i => shift(TODAY, -i)).filter(d => at(d).eaten == null && d !== sel);
+    return `${has ? `<div class="seg" role="group" aria-label="How to log"><button data-add="" aria-pressed="${!add}">Day's total</button><button data-add="1" aria-pressed="${add}">Add a meal</button></div>` : `<h2>Log ${sel === TODAY ? 'today' : name(sel).toLowerCase() === 'yesterday' ? 'yesterday' : name(sel)}</h2>`}
+      <form id="f" novalidate><div class="nums">
+        <label class="field">Calories<input name="kcal" type="number" inputmode="numeric" min="0" max="15000" value="${v(r.eaten)}"></label>
+        <label class="field">Protein (g)<input name="protein" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${v(r.protein)}"></label>
+        <label class="field">Sugar (g)<input name="sugar" type="number" inputmode="decimal" min="0" max="2000" step="any" value="${v(r.sugar)}"></label></div>
+        <div class="go"><button class="btn" id="save">${add ? 'Add' : 'Save'}</button><span class="sub" id="msg" role="status">${esc(note) || (add ? `Adds to ${n0(r.eaten)} so far` : '')}</span></div></form>
+      ${gaps.length ? `<div class="gaps"><span>Not logged:</span>${gaps.map(d => `<button class="btn-quiet" data-day="${d}">${d === shift(TODAY, -1) ? 'Yesterday' : day(d, {weekday: 'short'})}</button>`).join('')}</div>` : ''}`;
   }
 
-  async function saveEntry() {
-    const cals = parseInt(document.getElementById('entry-cals').value, 10);
-    const sugarRaw = document.getElementById('entry-sugar').value;
-    const proteinRaw = document.getElementById('entry-protein').value;
-    const sugar = sugarRaw === '' ? null : parseFloat(sugarRaw);
-    const protein = proteinRaw === '' ? null : parseFloat(proteinRaw);
-    const notes = document.getElementById('entry-notes').value.trim();
-    if (isNaN(cals) || cals < 0) { alert('Enter a valid calorie count'); return; }
-    if (sugar != null && (isNaN(sugar) || sugar < 0)) { alert('Enter a valid sugar amount'); return; }
-    if (protein != null && (isNaN(protein) || protein < 0)) { alert('Enter a valid protein amount'); return; }
+  // Today is left out of every comparison: the day isn't over, so "burned" is too low.
+  function weekText() {
+    const got = [1, 2, 3, 4, 5, 6, 7].map(i => at(shift(TODAY, -i))).filter(r => r.eaten != null && r.burned != null);
+    if (got.length < 3) return `${got.length || 'No'} full day${got.length === 1 ? '' : 's'} logged. Three are enough to show a pattern.`;
+    const gap = got.reduce((s, r) => s + r.burned - r.eaten, 0) / got.length;
+    return `Over ${got.length} logged days you averaged ${n0(Math.abs(gap))} kcal a day ${gap >= 0 ? 'under' : 'over'} what you burned.${gap < -100 ? " A lighter day or two brings that back." : ''}`;
+  }
 
-    const btn = document.querySelector('.btn-save-entry');
-    btn.disabled = true; btn.textContent = 'Saving…';
+  function draw() {
+    $('root').className = '';
+    const days = Object.keys(log).filter(d => log[d].eaten != null).sort().reverse().slice(0, 14);
+    $('root').innerHTML = `<section class="card" id="day">${dayHtml()}</section><section class="card" id="log">${logHtml()}</section>
+      <section class="card"><h2>Last 7 days</h2><p class="sub">${weekText()}</p><div class="plot"><canvas id="c-week" role="img" aria-label="Calories eaten and burned, last 7 days"></canvas></div></section>
+      <section class="card"><h2>By week</h2><p class="sub">Daily average on the days you logged.</p><div class="plot"><canvas id="c-long" role="img" aria-label="Average daily calories eaten and burned by week"></canvas></div></section>
+      ${days.length ? `<section class="card"><h2>Logged days</h2>${days.map(d => { const r = log[d], g = r.burned == null || d === TODAY ? null : r.burned - r.eaten;
+        return `<button class="dayrow" data-day="${d}"><span>${day(d, {weekday: 'short', day: 'numeric', month: 'short'})}</span><span class="num">${n0(r.eaten)}</span><span>${g == null ? '' : `${n0(Math.abs(g))} ${g >= 0 ? 'under' : 'over'}`}</span></button>`; }).join('')}</section>` : ''}`;
+    wire(); plots();
+  }
+  const pick = (d, focus) => { sel = d; adding = false; note = ''; top_(); if (focus) { $('day').scrollIntoView({block: 'start', behavior: 'smooth'}); $('f').kcal.focus({preventScroll: true}); } };
+  function top_() { $('day').innerHTML = dayHtml(); $('log').innerHTML = logHtml(); wire(); }
+
+  function wire() {
+    $('prev').onclick = () => pick(shift(sel, -1)); $('next').onclick = () => pick(shift(sel, 1));
+    document.querySelectorAll('[data-day]').forEach(b => b.onclick = () => pick(b.dataset.day, true));
+    document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { adding = !!b.dataset.add; note = ''; top_(); $('f').kcal.focus(); });
+    $('f').onsubmit = save;
+  }
+
+  async function save(e) {
+    e.preventDefault();
+    const f = $('f'), read = k => f[k].value.trim() === '' ? null : +f[k].value, kcal = read('kcal'), protein = read('protein'), sugar = read('sugar'), add = adding && at(sel).eaten != null, when = sel;
+    const bad = kcal == null ? 'Enter the calories first.' : ![...f.querySelectorAll('input')].every(i => i.checkValidity()) || !Number.isInteger(kcal) ? 'Check those numbers and try again.' : '';
+    if (bad) { $('msg').textContent = bad; f.kcal.focus(); return; }
+    $('save').disabled = true; $('msg').textContent = 'Saving…';
     try {
-      const res = await fetch('/api/calories/entry', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ date: _selectedDate, calories_eaten: cals, sugar_g: sugar, protein_g: protein, notes }),
-      });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'Save failed'); }
-      // Update local data
-      const idx = _data.dates.indexOf(_selectedDate);
-      if (idx >= 0) {
-        _data.calories_eaten[idx] = cals;
-        _data.sugar_g[idx] = sugar;
-        _data.protein_g[idx] = protein;
-        _data.notes[idx] = notes;
-        if (_data.calories_burned[idx] != null) {
-          _data.net_calories[idx] = _data.calories_burned[idx] - cals;
-        }
-      } else {
-        _data.dates.push(_selectedDate);
-        _data.calories_burned.push(null);
-        _data.calories_active.push(null);
-        _data.calories_goal.push(null);
-        _data.calories_eaten.push(cals);
-        _data.sugar_g.push(sugar);
-        _data.protein_g.push(protein);
-        _data.net_calories.push(null);
-        _data.notes.push(notes);
-        _data.dates.sort();
-      }
-      updateDayPanel();
-      renderCharts();
-      document.getElementById('entry-saved').style.display = '';
-    } catch(err) {
-      alert('Error: ' + err.message);
-    } finally {
-      btn.disabled = false; btn.textContent = 'Save';
-    }
+      await post('/api/calories/entry', {date: when, calories_eaten: kcal, protein_g: protein, sugar_g: sugar, add});
+      const r = log[when] = {...at(when)}, sum = (a, b) => add ? (a == null && b == null ? null : (a || 0) + (b || 0)) : b;
+      r.eaten = sum(r.eaten, kcal); r.protein = sum(r.protein, protein); r.sugar = sum(r.sugar, sugar);
+      if (when === sel) { adding = false; note = 'Saved'; }
+      document.activeElement?.blur(); draw();
+    } catch (err) { if ($('msg')) { $('msg').textContent = err.message; $('save').disabled = false; } }
   }
 
-  // ── Period aggregation ──
-  function setPeriod(p) {
-    _period = p;
-    ['daily','weekly','monthly'].forEach(t => {
-      document.getElementById(`tab-${t}`).classList.toggle('active', t === p);
-    });
-    renderCharts();
+  function plots() {
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const make = (id, labels, eaten, burned) => { charts[id]?.destroy(); charts[id] = new Chart($(id), {type: 'bar',
+      data: {labels, datasets: [{label: 'Eaten', data: eaten, backgroundColor: css('--accent'), borderRadius: 4, maxBarThickness: 26}, {label: 'Burned', data: burned, backgroundColor: css('--border'), borderRadius: 4, maxBarThickness: 26}]},
+      options: {responsive: true, maintainAspectRatio: false, animation: false, plugins: {legend: {labels: {color: css('--text'), boxWidth: 10}}, tooltip: {mode: 'index', intersect: false}},
+        scales: {x: {grid: {display: false}, ticks: {color: css('--text-muted'), maxRotation: 0, maxTicksLimit: 7}}, y: {beginAtZero: true, grid: {color: css('--border')}, ticks: {color: css('--text-muted'), maxTicksLimit: 5}}}}}); };
+    const last = [7, 6, 5, 4, 3, 2, 1].map(i => shift(TODAY, -i));
+    make('c-week', last.map(d => day(d, {weekday: 'short'})), last.map(d => at(d).eaten), last.map(d => at(d).burned));
+    const weeks = {};
+    for (const d of Object.keys(log).sort()) { const r = log[d]; if (r.eaten == null || r.burned == null || d === TODAY) continue; const k = shift(d, -((new Date(d + 'T12:00').getDay() + 6) % 7)); (weeks[k] ||= []).push(r); }
+    const ks = Object.keys(weeks).sort(), avg = (k, f) => Math.round(weeks[k].reduce((s, r) => s + r[f], 0) / weeks[k].length);
+    make('c-long', ks.map(k => day(k, {day: 'numeric', month: 'short'})), ks.map(k => avg(k, 'eaten')), ks.map(k => avg(k, 'burned')));
   }
+  window.reloadCharts = () => charts['c-week'] && plots();
 
-  function getChartData() {
-    if (!_data) return { labels:[], burned:[], eaten:[], net:[] };
-    if (_period === 'daily') {
-      return {
-        labels: _data.dates.map(fmtShort),
-        burned: _data.calories_burned,
-        eaten:  _data.calories_eaten,
-        net:    _data.net_calories,
-        title:  'Daily calories — last 35 days',
-      };
-    }
-    // Aggregate by week or month
-    const buckets = {};
-    _data.dates.forEach((d, i) => {
-      const dt = new Date(d + 'T00:00:00');
-      let key;
-      if (_period === 'weekly') {
-        const day = dt.getDay() || 7;
-        const mon = new Date(dt); mon.setDate(dt.getDate() - day + 1);
-        key = toISODate(mon);
-      } else {
-        key = d.slice(0, 7);
-      }
-      if (!buckets[key]) buckets[key] = { burned: [], eaten: [], net: [] };
-      if (_data.calories_burned[i] != null) buckets[key].burned.push(_data.calories_burned[i]);
-      if (_data.calories_eaten[i] != null)  buckets[key].eaten.push(_data.calories_eaten[i]);
-      if (_data.net_calories[i] != null)    buckets[key].net.push(_data.net_calories[i]);
-    });
-    const keys = Object.keys(buckets).sort();
-    const avg = arr => arr.length ? Math.round(arr.reduce((a,b) => a+b,0) / arr.length) : null;
-    const sum = arr => arr.length ? arr.reduce((a,b) => a+b,0) : null;
-    const label = k => _period === 'weekly'
-      ? 'w/c ' + new Date(k + 'T00:00:00').toLocaleDateString('en-GB', {day:'numeric',month:'short'})
-      : new Date(k + '-01T00:00:00').toLocaleDateString('en-GB', {month:'short',year:'numeric'});
-    return {
-      labels: keys.map(label),
-      burned: keys.map(k => _period === 'weekly' ? avg(buckets[k].burned) : sum(buckets[k].burned)),
-      eaten:  keys.map(k => _period === 'weekly' ? avg(buckets[k].eaten)  : sum(buckets[k].eaten)),
-      net:    keys.map(k => _period === 'weekly' ? avg(buckets[k].net)    : sum(buckets[k].net)),
-      title:  _period === 'weekly' ? 'Weekly avg daily calories' : 'Monthly total calories',
-    };
-  }
-
-  function chartDefaults() {
-    const muted = cssVar('--text-muted');
-    const grid = isDark() ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
-    return {
-      responsive: true, maintainAspectRatio: false,
-      plugins: {
-        legend: { labels: { color: cssVar('--text'), font: { size: 11 }, boxWidth: 10, padding: 10 } },
-        tooltip: { mode: 'index', intersect: false },
-      },
-      scales: {
-        x: { ticks: { color: muted, maxTicksLimit: 10, maxRotation: 0, font: { size: 10 } }, grid: { color: grid } },
-        y: { ticks: { color: muted, font: { size: 10 } }, grid: { color: grid } },
-      },
-    };
-  }
-
-  function makeChart(id, config) {
-    if (charts[id]) charts[id].destroy();
-    const canvas = document.getElementById(id);
-    if (!canvas) return;
-    charts[id] = new Chart(canvas, config);
-  }
-
-  function renderCharts() {
-    const cd = getChartData();
-    const amber = cssVar('--amber');
-    const accent = cssVar('--accent');
-    const green  = cssVar('--green');
-    const watts  = cssVar('--watts');
-    const muted  = cssVar('--text-muted');
-    const defs = chartDefaults();
-
-    document.getElementById('main-chart-title').textContent = cd.title;
-
-    // Main: burned vs eaten grouped bars
-    makeChart('chart-main', {
-      type: 'bar',
-      data: {
-        labels: cd.labels,
-        datasets: [
-          { label: 'Burned', data: cd.burned, backgroundColor: isDark() ? 'rgba(255,184,48,0.65)' : 'rgba(255,184,48,0.75)', barPercentage: 0.75 },
-          { label: 'Eaten',  data: cd.eaten,  backgroundColor: isDark() ? 'rgba(0,200,255,0.55)' : 'rgba(0,127,168,0.65)', barPercentage: 0.75 },
-        ],
-      },
-      options: { ...defs },
-    });
-
-    // Net calories bar (green=deficit, red=surplus)
-    const netColors = (cd.net || []).map(v => v == null ? muted : v > 0 ? watts : green);
-    makeChart('chart-net', {
-      type: 'bar',
-      data: {
-        labels: cd.labels,
-        datasets: [{ label: 'Net (burned − eaten)', data: cd.net, backgroundColor: netColors, barPercentage: 0.8 }],
-      },
-      options: {
-        ...defs,
-        plugins: { ...defs.plugins, tooltip: { callbacks: { label: ctx => (ctx.raw > 0 ? '+' : '') + ctx.raw + ' kcal surplus/deficit' } } },
-      },
-    });
-
-    // Averages doughnut (only days where both exist)
-    const paired = cd.burned.map((b, i) => b != null && cd.eaten[i] != null ? [b, cd.eaten[i]] : null).filter(Boolean);
-    const avgB = paired.length ? Math.round(paired.reduce((s,v) => s + v[0], 0) / paired.length) : 0;
-    const avgE = paired.length ? Math.round(paired.reduce((s,v) => s + v[1], 0) / paired.length) : 0;
-    makeChart('chart-avg', {
-      type: 'bar',
-      data: {
-        labels: ['Avg Burned', 'Avg Eaten'],
-        datasets: [{ data: [avgB, avgE], backgroundColor: [amber, accent], barPercentage: 0.55 }],
-      },
-      options: {
-        ...defs,
-        plugins: { ...defs.plugins, legend: { display: false } },
-        scales: { ...defs.scales, x: { ...defs.scales.x } },
-      },
-    });
-
-    // History table (last 14 rows, newest first)
-    const tbody = document.getElementById('history-tbody');
-    const rows = _data.dates
-      .map((d, i) => ({
-        d, burned: _data.calories_burned[i], goal: _data.calories_goal[i], eaten: _data.calories_eaten[i],
-        sugar: _data.sugar_g[i], protein: _data.protein_g[i],
-        net: _data.net_calories[i], notes: _data.notes[i],
-      }))
-      .filter(r => r.burned != null || r.eaten != null)
-      .reverse().slice(0, 14);
-    tbody.innerHTML = rows.map(r => {
-      const net = r.net != null
-        ? `<span class="${r.net > 0 ? 'net-deficit' : 'net-surplus'}">${r.net > 0 ? '+' : ''}${r.net.toLocaleString()}</span>`
-        : `<span class="net-na">—</span>`;
-      return `<tr onclick="setSelectedDate('${r.d}')">
-        <td class="mono">${fmtShort(r.d)}</td>
-        <td class="mono">${r.burned != null ? r.burned.toLocaleString() : '—'}</td>
-        <td class="mono">${r.goal   != null ? r.goal.toLocaleString()   : '—'}</td>
-        <td class="mono">${r.eaten  != null ? r.eaten.toLocaleString()  : '—'}</td>
-        <td class="mono">${r.sugar   != null ? r.sugar   : '—'}</td>
-        <td class="mono">${r.protein != null ? r.protein : '—'}</td>
-        <td class="mono">${net}</td>
-        <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;color:var(--text-muted)">${r.notes || ''}</td>
-      </tr>`;
-    }).join('');
-  }
-
-  function reloadCharts() { renderCharts(); }
-
-  async function init() {
-    setSelectedDate(today());
-    try {
-      const res = await fetch('/api/calories?days=35');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      _data = await res.json();
-      if (_data.error) throw new Error(_data.error);
-      updateDayPanel();
-      renderCharts();
-    } catch(err) {
-      document.getElementById('charts-loading').innerHTML = `<span style="color:var(--watts)">⚠ ${err.message}</span>`;
-      return;
-    }
-    document.getElementById('charts-loading').style.display = 'none';
-    document.getElementById('charts-area').style.display = '';
-  }
-
-  document.addEventListener('DOMContentLoaded', init);
+  // The target is a bonus: without it the log still works.
+  Promise.all([api('/api/calories?days=91'), api('/api/today').catch(() => null)]).then(([c, t]) => {
+    c.dates.forEach((d, i) => { log[d] = {burned: c.calories_burned[i], eaten: c.calories_eaten[i], sugar: c.sugar_g[i], protein: c.protein_g[i]}; });
+    fuel = t?.fuel || null; draw();
+  }).catch(fail);
 </script>
 {% endblock %}

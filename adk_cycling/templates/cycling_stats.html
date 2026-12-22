@@ -5,7 +5,7 @@
 
 {% block page_style %}
 <style>
-  .page-main { flex: 1; max-width: 960px; margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
+  .page-main { flex: 1; max-width: var(--page); margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
   .page-title { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 1.25rem; }
 
   /* Period tabs */
@@ -69,7 +69,7 @@
 
 {% block content %}
 <div class="page-main">
-  <div class="page-title">Cycling Stats</div>
+  <div class="page-title">Cycling</div>
 
   <div class="period-tabs">
     <button class="period-tab" id="tab-4" onclick="setPeriod(4)">4 weeks</button>
@@ -89,18 +89,18 @@
         <div class="chart-wrap tall"><canvas id="chart-dist"></canvas></div>
       </div>
       <div class="chart-card">
-        <div class="chart-title">Weekly training load (TSS)</div>
+        <div class="chart-title">Weekly training load</div>
         <div class="chart-wrap tall"><canvas id="chart-tss"></canvas></div>
       </div>
     </div>
 
     <div class="chart-grid">
       <div class="chart-card">
-        <div class="chart-title">Power zone distribution</div>
+        <div class="chart-title">Time in power zones</div>
         <div class="chart-wrap"><canvas id="chart-pz"></canvas></div>
       </div>
       <div class="chart-card">
-        <div class="chart-title">HR zone distribution</div>
+        <div class="chart-title">Time in heart rate zones</div>
         <div class="chart-wrap"><canvas id="chart-hrz"></canvas></div>
       </div>
     </div>
@@ -111,7 +111,7 @@
         <table>
           <thead><tr>
             <th>Date</th><th>Ride</th><th>Type</th><th>Time</th>
-            <th>Dist</th><th>Elev</th><th>NP</th><th>IF</th><th>TSS</th><th>HR</th>
+            <th>Dist</th><th>Elev</th><th>Power</th><th>Load</th><th>HR</th>
           </tr></thead>
           <tbody id="rides-tbody"></tbody>
         </table>
@@ -207,15 +207,14 @@
     const avgPwr = pwrActs.length
       ? pwrActs.reduce((s, a) => s + (a.normalized_power_w || a.avg_power_w), 0) / pwrActs.length
       : null;
-    const pwrLabel = pwrActs.some(a => a.normalized_power_w) ? 'Avg NP' : 'Avg Power';
 
     const tiles = [
       { label: 'Rides',     val: totalRides,                                        color: cssVar('--accent') },
       { label: 'Distance',  val: totalKm.toFixed(1) + ' km',                        color: cssVar('--accent') },
       { label: 'Time',      val: fmtDur(totalDur),                                  color: cssVar('--text') },
       { label: 'Elevation', val: Math.round(totalElev).toLocaleString() + ' m',     color: cssVar('--green') },
-      { label: 'TSS',       val: Math.round(totalTSS),                              color: cssVar('--purple') },
-      { label: pwrLabel,    val: avgPwr ? Math.round(avgPwr) + ' W' : '—',         color: cssVar('--amber') },
+      { label: 'Load',      val: Math.round(totalTSS),                              color: cssVar('--purple') },
+      { label: 'Avg power',    val: avgPwr ? Math.round(avgPwr) + ' W' : '—',         color: cssVar('--amber') },
     ];
     document.getElementById('summary-strip').innerHTML = tiles.map(t => `
       <div class="stat-tile">
@@ -234,7 +233,7 @@
       { label: 'Best 20-min Power', val: best20m ? Math.round(best20m) + ' W' : '—',                              sub: 'peak effort',                          color: cssVar('--amber') },
       { label: 'Longest Ride',      val: longest  ? (longest.distance_m / 1000).toFixed(1) + ' km' : '—',         sub: longest  ? fmtShort(longest.date)  : '', color: cssVar('--accent') },
       { label: 'Highest Climb',     val: biggestE ? Math.round(biggestE.elevation_gain_m) + ' m' : '—',            sub: biggestE ? fmtShort(biggestE.date) : '', color: cssVar('--green') },
-      { label: 'Peak TSS Ride',     val: topTSS   ? Math.round(topTSS.tss) : '—',                                 sub: topTSS   ? fmtShort(topTSS.date)   : '', color: cssVar('--purple') },
+      { label: 'Hardest ride',      val: topTSS   ? Math.round(topTSS.tss) : '—',                                 sub: topTSS   ? fmtShort(topTSS.date)   : '', color: cssVar('--purple') },
     ];
     document.getElementById('bests-strip').innerHTML = cards.map(c => `
       <div class="best-card">
@@ -281,7 +280,7 @@
 
     makeChart('chart-tss', {
       type: 'bar',
-      data: { labels, datasets: [{ label: 'TSS', data: tssList, backgroundColor: purple, barPercentage: 0.7 }] },
+      data: { labels, datasets: [{ label: 'Load', data: tssList, backgroundColor: purple, barPercentage: 0.7 }] },
       options: base,
     });
   }
@@ -291,7 +290,7 @@
       'rgba(0,200,255,0.7)', 'rgba(0,224,155,0.7)',
       'rgba(255,184,48,0.7)', 'rgba(255,79,31,0.7)', 'rgba(155,109,255,0.7)',
     ];
-    const zoneLabels = ['Z1 Recovery', 'Z2 Endurance', 'Z3 Tempo', 'Z4 Threshold', 'Z5 VO2max'];
+    const zoneLabels = ['1 Very easy', '2 Easy', '3 Steady', '4 Hard', '5 Flat out'];
     const muted = cssVar('--text-muted');
     const grid  = isDark() ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
 
@@ -340,7 +339,6 @@
         : `<span class="badge badge-outdoor">${a.activity_type.replace(/_/g, ' ')}</span>`;
       const npRaw = (_sanePower(a.normalized_power_w) ? a.normalized_power_w : null) || (_sanePower(a.avg_power_w) ? a.avg_power_w : null);
       const np  = npRaw ? Math.round(npRaw) + ' W' : '—';
-      const ifv = a.intensity_factor    ? a.intensity_factor.toFixed(2)           : '—';
       const tss = a.tss                 ? Math.round(a.tss)                       : '—';
       const hr  = a.avg_hr              ? Math.round(a.avg_hr) + ' bpm'           : '—';
       return `<tr>
@@ -351,7 +349,6 @@
         <td class="mono">${fmtDist(a.distance_m)} km</td>
         <td class="mono">${fmtElev(a.elevation_gain_m)}</td>
         <td class="mono">${np}</td>
-        <td class="mono">${ifv}</td>
         <td class="mono">${tss}</td>
         <td class="mono">${hr}</td>
       </tr>`;

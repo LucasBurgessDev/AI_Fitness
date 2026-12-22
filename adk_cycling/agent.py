@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -7,6 +8,7 @@ import threading
 import time
 
 from google.adk.agents import LlmAgent
+from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
@@ -1113,45 +1115,70 @@ async def _prepare_session(session_id: str, user_email: str, message: str) -> st
     return message
 
 
+def _save_exchange(user_email: str, session_id: str, message: str, reply: str) -> None:
+    import session_store
+    session_store.append_message(user_email, session_id, "user", message)
+    if reply:
+        session_store.append_message(user_email, session_id, "assistant", reply)
+
+
 async def run_agent_stream(
     message: str,
     session_id: str = "default",
     user_email: str = "",
 ):
-    """Async generator: yields tool_start/tool_done dicts, then a final done dict with the response."""
+    """Async generator. Yields tool_start/tool_done, then delta events as the answer is
+    written, then one done event with the full text.
+
+    Text written before a tool call is the model thinking aloud, so callers should
+    drop any deltas shown so far when a tool_start arrives.
+    """
     runner = _get_runner(session_id, user_email=user_email)
     actual_message = await _prepare_session(session_id, user_email, message)
 
     content = Content(parts=[Part(text=actual_message)])
     response_parts: list[str] = []
+    written: list[str] = []
 
-    async for event in runner.run_async(
-        user_id="user", session_id=session_id, new_message=content
-    ):
-        if event.content and event.content.parts:
-            for part in event.content.parts:
+    try:
+        async for event in runner.run_async(
+            user_id="user", session_id=session_id, new_message=content,
+            run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+        ):
+            parts = (event.content.parts if event.content else None) or []
+            if getattr(event, "partial", False):
+                text = "".join(p.text for p in parts if p.text and not getattr(p, "thought", False))
+                if text:
+                    written.append(text)
+                    yield {"type": "delta", "text": text}
+                continue
+            for part in parts:
                 fc = getattr(part, "function_call", None)
                 if fc and getattr(fc, "name", None):
+                    written.clear()
                     yield {"type": "tool_start", "name": fc.name}
                 fr = getattr(part, "function_response", None)
                 if fr and getattr(fr, "name", None):
                     yield {"type": "tool_done", "name": fr.name}
+            if event.is_final_response():
+                response_parts.extend(p.text for p in parts if p.text and not getattr(p, "thought", False))
+    except (GeneratorExit, asyncio.CancelledError):
+        # The user pressed stop or left. Keep what they saw.
+        if user_email:
+            threading.Thread(
+                target=_save_exchange, args=(user_email, session_id, message, "".join(written)), daemon=True,
+            ).start()
+        raise
 
-        if hasattr(event, "is_final_response") and event.is_final_response():
-            if event.content and event.content.parts:
-                for part in event.content.parts:
-                    if hasattr(part, "text") and part.text:
-                        response_parts.append(part.text)
-
-    response_text = "".join(response_parts) or "I was unable to generate a response. Please try again."
+    response_text = "".join(response_parts) or "I couldn't put an answer together. Try asking again."
 
     if user_email:
-        def _persist() -> None:
-            import session_store
-            session_store.append_message(user_email, session_id, "user", message)
-            session_store.append_message(user_email, session_id, "assistant", response_text)
-            _auto_save_insights(message, response_text, user_email, session_id)
-        threading.Thread(target=_persist, daemon=True).start()
+        # Save before finishing: Cloud Run can freeze background threads once the
+        # response ends, which would lose the conversation.
+        await asyncio.to_thread(_save_exchange, user_email, session_id, message, response_text)
+        threading.Thread(
+            target=_auto_save_insights, args=(message, response_text, user_email, session_id), daemon=True,
+        ).start()
 
     yield {"type": "done", "response": response_text}
 

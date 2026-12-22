@@ -52,6 +52,7 @@
       --shadow:     0 1px 4px rgba(0,0,0,0.4);
       --shadow-md:  0 4px 20px rgba(0,0,0,0.35);
       --accent-bg:  rgba(0,200,255,0.08);
+      --page:       860px;
     }
     [data-theme="light"] {
       --ground:     #F2F5F9;
@@ -177,6 +178,19 @@
       .hdr-email { display: none; }
     }
 
+    .ico { width: 1.15em; height: 1.15em; display: block; }
+    .hdr-btn { min-width: 34px; min-height: 34px; }
+
+    /* ── Tabs inside a section ── */
+    .subnav, .pills { width: 100%; max-width: var(--page); margin: 0 auto; padding: 0 1rem; display: flex; }
+    .subnav { border-bottom: 1px solid var(--border); }
+    .subnav a { flex: 1; text-align: center; padding: 0.8rem 0.5rem 0.7rem; color: var(--text-muted); text-decoration: none; font-size: 0.86rem; font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+    .subnav a.active { color: var(--text); border-color: var(--accent); font-weight: 600; }
+    .pills { gap: 0.4rem; padding-top: 0.9rem; }
+    .pills a { padding: 0.45rem 0.8rem; border-radius: 20px; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); text-decoration: none; font-size: 0.8rem; font-weight: 500; }
+    .pills a.active { color: var(--accent); background: var(--accent-bg); border-color: var(--accent); }
+    .subnav a:focus-visible, .pills a:focus-visible, .bottom-nav a:focus-visible, .hdr-nav a:focus-visible, .hdr-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
     /* ── Bottom nav ── */
     .bottom-nav {
       display: none;
@@ -199,8 +213,7 @@
       max-width: 480px;
       margin: 0 auto;
     }
-    .bottom-nav button { background: none; border: 0; font-family: inherit; cursor: pointer; }
-    .bottom-nav a, .bottom-nav button {
+    .bottom-nav a {
       flex: 1;
       display: flex;
       flex-direction: column;
@@ -245,18 +258,17 @@
     [data-theme="light"] .bottom-nav a.active .bn-icon { color: var(--accent); }
     [data-theme="light"] .bottom-nav a:hover .bn-icon { color: var(--text); }
     .bottom-nav a:hover { color: var(--text); }
-    .bottom-nav a.active, .bottom-nav button.active { color: var(--accent); background: transparent; }
-    .more-sheet { display: grid; width: 100%; grid-template-columns: repeat(3, 1fr); max-width: 480px; margin: 0 auto; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
-    .more-sheet[hidden] { display: none; }
-    .more-sheet a { min-height: 60px; }
-    .bottom-nav { flex-direction: column; }
+    .bottom-nav a.active { color: var(--accent); background: transparent; }
     .bottom-nav-inner { width: 100%; }
+    .bottom-nav a { white-space: nowrap; min-width: 0; }
     .bottom-nav-spacer { display: none; }
+
+    /* Same side margins on every page, and grids that can't outgrow the screen */
+    body .page, body .page-main, body .cal-main, body .checkin-main, body .skin-main, body .lesion-main { padding-left: 1rem; padding-right: 1rem; }
+    .chart-grid > *, .kpi-grid > *, .stat-grid > * { min-width: 0; }
 
     @media (max-width: 640px) {
       .bottom-nav { display: flex; }
-      .bottom-nav a { font-size: 0.62rem; padding-left: 0.15rem; padding-right: 0.15rem; }
-      .bottom-nav a .bn-icon { font-size: 1.2rem; }
       .bottom-nav-spacer {
         display: block;
         height: calc(72px + env(safe-area-inset-bottom, 0px));
@@ -296,6 +308,26 @@
   {% block head_extra %}{% endblock %}
 </head>
 <body>
+{% macro icon(name) %}<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ {
+  'goals': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  'checkin': '<rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4M16 3v4M8.5 14l2.5 2.5 4.5-5"/>',
+  'training': '<path d="M3 17l5-6 4 4 8-10M15 5h5v5"/>',
+  'food': '<path d="M7 3v7a2.5 2.5 0 0 1-5 0V3M4.500 3v18M17 21V3c-3 1-4 5-4 9h4"/>',
+  'health': '<path d="M12 20S3.500 15 3.500 8.800A4.600 4.600 0 0 1 12 6.500a4.600 4.600 0 0 1 8.500 2.300C20.500 15 12 20 12 20z"/>',
+  'coach': '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
+  'settings': '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+}[name] | safe }}</svg>{% endmacro %}
+{% set path = request.url.path %}
+{% set tabs = [
+  ('/goals', 'goals', 'Goals', ['/goals', '/achievements']),
+  ('/checkin', 'checkin', 'Check-in', ['/checkin']),
+  ('/training', 'training', 'Training', ['/training', '/season', '/running', '/cycling', '/strength']),
+  ('/calories', 'food', 'Food', ['/calories']),
+  ('/health', 'health', 'Health', ['/health', '/mind', '/skin']),
+] %}
+{% set ns = namespace(tab='') %}
+{% for href, ic, label, under in tabs %}{% for u in under %}{% if path == u or path.startswith(u + '/') %}{% set ns.tab = href %}{% endif %}{% endfor %}{% endfor %}
+{% set progress = ['/training/progress', '/running', '/cycling', '/strength'] %}
   <div id="app-splash">
     <div class="splash-logo">🏃</div>
     <div class="splash-name">Health Coach</div>
@@ -306,48 +338,47 @@
       <div class="hdr-brand-pill">🏃</div>
       <span class="hdr-brand-name">Health Coach</span>
     </a>
-    <nav class="hdr-nav">
-      <a href="/today" class="{{ 'active' if request.url.path == '/today' else '' }}">Today</a>
-      <a href="/season" class="{{ 'active' if request.url.path == '/season' else '' }}">Season</a>
-      <a href="/goals" class="{{ 'active' if request.url.path == '/goals' else '' }}">Goals</a>
-      <a href="/training" class="{{ 'active' if request.url.path == '/training' else '' }}">Training</a>
-      <a href="/cycling" class="{{ 'active' if request.url.path == '/cycling' else '' }}">Cycling</a>
-      <a href="/running" class="{{ 'active' if request.url.path == '/running' else '' }}">Running</a>
-      <a href="/plan" class="{{ 'active' if request.url.path == '/plan' else '' }}">Plan</a>
-      <a href="/health" class="{{ 'active' if request.url.path == '/health' else '' }}">Health</a>
-      <a href="/checkin" class="{{ 'active' if request.url.path == '/checkin' else '' }}">Check-in</a>
-      <a href="/calories" class="{{ 'active' if request.url.path == '/calories' else '' }}">Calories</a>
-      <a href="/skin" class="{{ 'active' if request.url.path.startswith('/skin') else '' }}">Skin</a>
-      <a href="/chat" class="{{ 'active' if request.url.path == '/chat' else '' }}">Chat</a>
-      <a href="/settings" class="{{ 'active' if request.url.path == '/settings' else '' }}">Settings</a>
+    <nav class="hdr-nav" aria-label="Main">
+      {% for href, ic, label, under in tabs %}
+      <a href="{{ href }}" class="{{ 'active' if ns.tab == href else '' }}">{{ label }}</a>
+      {% endfor %}
     </nav>
     <div class="hdr-right">
       <span class="hdr-email">{{ email | default('') }}</span>
-      <button class="hdr-btn" id="theme-toggle" onclick="toggleTheme()" title="Toggle theme">🌙</button>
-      <a class="hdr-btn" href="/logout" title="Sign out — use this to re-trigger Google sign-in if permissions lapse">🚪</a>
+      <button class="hdr-btn" id="theme-toggle" onclick="toggleTheme()" title="Light or dark" aria-label="Light or dark">🌙</button>
+      <a class="hdr-btn" href="/chat?from={{ path }}" title="Coach" aria-label="Coach">{{ icon('coach') }}</a>
+      <a class="hdr-btn" href="/settings" title="Settings" aria-label="Settings">{{ icon('settings') }}</a>
     </div>
   </header>
 
+  {% if ns.tab == '/training' %}
+  <nav class="subnav" aria-label="Training">
+    <a href="/training" class="{{ 'active' if path == '/training' else '' }}">This week</a>
+    <a href="/season" class="{{ 'active' if path == '/season' else '' }}">Races</a>
+    <a href="/training/progress" class="{{ 'active' if path in progress else '' }}">Progress</a>
+  </nav>
+  {% if path in progress %}
+  <nav class="pills" aria-label="Progress by sport">
+    {% for href, label in [('/training/progress', 'All'), ('/running', 'Running'), ('/cycling', 'Cycling'), ('/strength', 'Strength')] %}
+    <a href="{{ href }}" class="{{ 'active' if path == href else '' }}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% elif ns.tab == '/health' %}
+  <nav class="subnav" aria-label="Health">
+    <a href="/health" class="{{ 'active' if path == '/health' else '' }}">Body</a>
+    <a href="/mind" class="{{ 'active' if path == '/mind' else '' }}">Mind</a>
+    <a href="/skin" class="{{ 'active' if path.startswith('/skin') else '' }}">Skin</a>
+  </nav>
+  {% endif %}
+
   {% block content %}{% endblock %}
 
-  <nav class="bottom-nav">
-    {% set path = request.url.path %}
-    <div class="more-sheet" id="more-sheet" hidden>
-      {% for href, icon, label in [
-        ('/plan', '🎯', 'Plan'), ('/running', '🏃', 'Running'), ('/cycling', '🚴', 'Cycling'),
-        ('/training', '📈', 'Training'), ('/health', '♥', 'Health'), ('/goals', '⊙', 'Goals'),
-        ('/checkin', '✓', 'Check-in'), ('/skin', '🩹', 'Skin'), ('/settings', '⚙', 'Settings'),
-      ] %}
-      <a href="{{ href }}" class="{{ 'active' if path.startswith(href) else '' }}"><span class="bn-icon">{{ icon }}</span>{{ label }}</a>
-      {% endfor %}
-    </div>
+  <nav class="bottom-nav" aria-label="Main">
     <div class="bottom-nav-inner">
-      {% set main = [('/today', '☀', 'Today'), ('/season', '🏁', 'Season'), ('/calories', '🍽', 'Food'), ('/chat', '💬', 'Coach')] %}
-      {% for href, icon, label in main %}
-      <a href="{{ href }}" class="{{ 'active' if path == href else '' }}"><span class="bn-icon">{{ icon }}</span>{{ label }}</a>
+      {% for href, ic, label, under in tabs %}
+      <a href="{{ href }}" class="{{ 'active' if ns.tab == href else '' }}"><span class="bn-icon">{{ icon(ic) }}</span>{{ label }}</a>
       {% endfor %}
-      <button type="button" id="more-btn" aria-expanded="false" aria-controls="more-sheet"
-        class="{{ 'active' if path not in ['/today', '/season', '/calories', '/chat'] else '' }}"><span class="bn-icon">☰</span>More</button>
     </div>
   </nav>
   <div class="bottom-nav-spacer"></div>
@@ -365,14 +396,6 @@
       if (document.readyState === 'complete') { hideSplash(); }
       else { window.addEventListener('load', hideSplash); }
     })();
-  </script>
-
-  <script>
-    document.getElementById('more-btn').addEventListener('click', function() {
-      var sheet = document.getElementById('more-sheet');
-      sheet.hidden = !sheet.hidden;
-      this.setAttribute('aria-expanded', String(!sheet.hidden));
-    });
   </script>
 
   <script>
@@ -402,8 +425,18 @@
       navigator.serviceWorker.register('/sw.js').then(async function(reg) {
         if (Notification.permission !== 'granted') return;
         try {
-          const sub = await reg.pushManager.getSubscription();
-          if (!sub) return;
+          let sub = await reg.pushManager.getSubscription();
+          if (!sub) {
+            // Registrations die on their own. Permission is still on, so make a new
+            // one, unless reminders were switched off here in Settings.
+            if (localStorage.getItem('cc-push-off')) return;
+            await navigator.serviceWorker.ready;
+            const key = (await (await fetch('/api/push/vapid-key')).json()).publicKey;
+            const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)),
+            });
+          }
           await fetch('/api/push/subscribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

@@ -1,9 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Check-in · Health Coach{% endblock %}
 
-{% block page_style %}
+{% block page_style %}{% include "_season_shared.html" %}
 <style>
-  .checkin-main { flex: 1; max-width: 540px; margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
+  .picks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; margin-bottom: 0.8rem; }
+  .picks .pick { padding: 0 0.1rem; font-size: clamp(0.7rem, 3.4vw, 0.85rem); }
+  .pick { flex: 1; min-width: 0; min-height: 44px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font-family: inherit; cursor: pointer; }
+  #ill { font-size: 0.82rem; }
+  .pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .niggle { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .niggle select { flex: 1; min-width: 0; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.55rem; font-size: 1rem; font-family: inherit; }
+</style>
+<style>
+  .checkin-main { flex: 1; max-width: var(--page); margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
   .checkin-title { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 0.2rem; }
   .checkin-sub { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1.5rem; }
 
@@ -34,9 +43,9 @@
   }
 
   /* ── Mood row ── */
-  .mood-row { display: flex; gap: 0.4rem; justify-content: space-between; flex-wrap: wrap; }
+  .mood-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; }
   .mood-btn {
-    flex: 1; min-width: 52px; display: flex; flex-direction: column; align-items: center;
+    min-width: 0; display: flex; flex-direction: column; align-items: center;
     gap: 0.2rem; padding: 0.6rem 0.3rem; border-radius: 10px; border: 1px solid var(--border);
     background: var(--surface-2); cursor: pointer; font-size: 1.4rem; line-height: 1;
     transition: border-color 0.15s, background 0.15s;
@@ -137,10 +146,16 @@
         <div class="done-title">Morning check-in done</div>
         <div class="done-sub" id="done-morning-time"></div>
       </div>
+      <div id="day-result" style="margin-top:1rem"></div>
       <div id="fields-morning">
         <div class="checkin-card">
           <span class="field-label">How are you feeling this morning?</span>
           <div class="mood-row" id="m-mood"></div>
+        </div>
+
+        <div class="checkin-card">
+          <span class="field-label" id="legs-l">How do your legs feel?</span>
+          <div id="body-form"></div>
         </div>
 
         <div class="checkin-card">
@@ -160,7 +175,7 @@
         </div>
 
         <div class="checkin-card">
-          <span class="field-label">How do you feel? <span style="font-weight:400;font-size:0.75rem;text-transform:none;letter-spacing:0">(optional)</span></span>
+          <span class="field-label">On your mind <span style="font-weight:400;font-size:0.75rem;text-transform:none;letter-spacing:0">(optional)</span></span>
           <textarea class="checkin-ta" id="m-notes" rows="2" placeholder="Anything on your mind…"></textarea>
           <div style="margin-top:0.85rem">
             <span class="field-label" style="margin-bottom:0.4rem">Priority today</span>
@@ -179,7 +194,9 @@
         <div class="done-title">Evening check-in done</div>
         <div class="done-sub" id="done-evening-time"></div>
       </div>
+      <div id="tomorrow" style="margin-top:1rem"></div>
       <div id="fields-evening">
+        <div class="checkin-card" id="e-priority" style="display:none"></div>
         <div class="checkin-card">
           <span class="field-label">How did today go?</span>
           <div class="mood-row" id="e-mood"></div>
@@ -194,6 +211,13 @@
           <div class="field-sep">
             <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.5rem">Tracked your eating?</div>
             <div class="toggle-group" id="e-track"></div>
+            <div id="e-food" style="display:none;margin-top:0.7rem">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.6rem">
+                <label class="field" style="margin:0">Calories today<input id="e-kcal" type="number" inputmode="numeric" min="0" max="15000"></label>
+                <label class="field" style="margin:0">Protein (g)<input id="e-protein" type="number" inputmode="decimal" min="0" max="1000" step="any"></label>
+              </div>
+              <div class="sub" style="font-size:0.8rem;margin-top:0.4rem">Saved to Food, so you only enter it once.</div>
+            </div>
           </div>
           <div class="field-sep">
             <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.5rem">Worked late?</div>
@@ -306,14 +330,77 @@
     });
   }
 
-  function autoTab(todayStatus) {
-    const hour = new Date().getHours();
-    const prefer = hour < 14 ? 'morning' : 'evening';
-    switchTab(prefer);
+  function autoTab() {
+    const asked = new URLSearchParams(location.search).get('t');
+    switchTab(['morning', 'evening'].includes(asked) ? asked : new Date().getHours() < 14 ? 'morning' : 'evening');
+  }
+
+  // ── Legs, pain and illness: these decide the day's training ──
+  const LEGS = ['Wrecked', 'Heavy', 'Okay', 'Good', 'Springy'];
+  const AREAS = {{ body_areas | tojson }};
+  let legs = null, ill = false, niggles = [];
+
+  function drawBody() {
+    $('body-form').innerHTML = `
+      <div class="picks" role="group" aria-labelledby="legs-l">${LEGS.map((l, i) => `<button class="pick" data-legs="${i + 1}" aria-pressed="${legs === i + 1}">${l}</button>`).join('')}</div>
+      ${niggles.map((n, i) => `<div class="niggle">
+        <select data-area="${i}" aria-label="Where it hurts">${AREAS.map(a => `<option ${a === n.area ? 'selected' : ''}>${a}</option>`).join('')}</select>
+        <select data-pain="${i}" aria-label="Pain out of 10">${[1,2,3,4,5,6,7,8,9,10].map(p => `<option value="${p}" ${p === n.pain ? 'selected' : ''}>${p}/10</option>`).join('')}</select>
+        <button class="btn-quiet" data-del="${i}" aria-label="Remove">✕</button></div>`).join('')}
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap"><button class="btn-quiet" id="add-n">Something hurts</button>
+        <button class="btn-quiet pick" style="flex:0 1 auto;min-height:0" id="ill" aria-pressed="${ill}">I'm ill</button></div>`;
+    document.querySelectorAll('[data-legs]').forEach(b => b.onclick = () => { legs = +b.dataset.legs; drawBody(); });
+    document.querySelectorAll('[data-area]').forEach(s => s.onchange = () => { niggles[s.dataset.area].area = s.value; });
+    document.querySelectorAll('[data-pain]').forEach(s => s.onchange = () => { niggles[s.dataset.pain].pain = +s.value; });
+    document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { niggles.splice(b.dataset.del, 1); drawBody(); });
+    $('add-n').onclick = () => { niggles.push({area: 'calf', pain: 3}); drawBody(); };
+    $('ill').onclick = () => { ill = !ill; drawBody(); };
+  }
+
+  // ── What the check-in means for today ──
+  async function showDay() {
+    const box = $('day-result');
+    box.innerHTML = '<p class="sub">Working out your day…</p>';
+    try {
+      const D = await api('/api/today'), b = D.body;
+      const pain = b ? b.niggles.map(n => `${n.area} ${n.pain}/10`).join(', ') : '';
+      box.innerHTML = `${verdictCard(D.readiness)}
+        <section class="card"><h2>Training today</h2>${sessionRows(D)}</section>
+        ${D.fuel ? `<section class="card"><div class="row"><div>${esc(D.fuel.label)}<small>${esc(D.fuel.why)}</small></div><a class="num link" href="/calories">${D.fuel.kcal.toLocaleString()} kcal</a></div></section>` : ''}
+        <section class="card" id="body-card"><div class="row"><div>${b ? `Legs ${LEGS[b.legs - 1].toLowerCase()}${b.ill ? ', feeling ill' : ''}` : 'Legs not logged yet'}<small>${pain ? 'Pain: ' + esc(pain) : b ? 'No pain logged' : 'Add them and the plan above adjusts.'}</small></div>
+          <button class="btn-quiet" id="edit-body">${b ? 'Change' : 'Add'}</button></div></section>`;
+      $('edit-body').onclick = () => {
+        if (b) { legs = b.legs; ill = b.ill; niggles = b.niggles.map(n => ({...n})); }
+        $('body-card').innerHTML = '<h2>How do your legs feel?</h2>';
+        $('body-card').append($('body-form'));
+        drawBody();
+        const save = Object.assign(document.createElement('button'), {className: 'btn', textContent: 'Save'});
+        save.style.marginTop = '0.8rem';
+        save.onclick = async () => {
+          if (!legs) { alert('Pick how your legs feel first'); return; }
+          save.disabled = true;
+          try { await post('/api/body', {legs, ill, niggles}); keepBodyForm(); await showDay(); }
+          catch (err) { alert(err.message); save.disabled = false; }
+        };
+        $('body-card').append(save);
+      };
+    } catch (err) { box.innerHTML = `<p class="sub">Your check-in is saved. ${esc(err.message)}</p>`; }
+  }
+  // showDay() redraws the card the form was moved into, so put the form back first.
+  function keepBodyForm() { $('fields-morning').append($('body-form')); }
+
+  async function showTomorrow() {
+    try {
+      const D = await api('/api/today'), t = new Date(D.date + 'T12:00'); t.setDate(t.getDate() + 1);
+      const next = D.week.days.find(d => d.date === t.toISOString().slice(0, 10));
+      if (!next) return;  // Sunday: next week isn't planned yet
+      $('tomorrow').innerHTML = `<section class="card"><h2>Tomorrow</h2>${next.items.map(s => `<div class="row s-${s.sport}"><div><span class="dot"></span>${esc(s.title)}<small>${esc(s.how)}</small></div><span class="num">${s.minutes ? s.minutes + ' min' : ''}</span></div>`).join('') || '<p class="sub">A rest day. Sleep in if you can.</p>'}</section>`;
+    } catch (_) { /* the check-in itself is saved; this is a bonus */ }
   }
 
   function markDone(kind, alreadyDone) {
     if (!alreadyDone) return;
+    kind === 'morning' ? showDay() : showTomorrow();
     document.getElementById(`done-${kind}`).style.display = '';
     document.getElementById(`fields-${kind}`).style.display = 'none';
     document.getElementById(`done-${kind}-time`).textContent = 'Already submitted today';
@@ -321,9 +408,12 @@
 
   async function submitMorning() {
     if (!mMood) { alert('Pick a mood first'); return; }
+    if (!legs && (ill || niggles.length)) { alert('Pick how your legs feel too, so this gets saved'); return; }
     const btn = document.getElementById('m-submit');
     btn.disabled = true; btn.textContent = 'Submitting…';
     try {
+      // Legs first: saving them twice is harmless, a second mood entry isn't.
+      if (legs) await post('/api/body', {legs, ill, niggles});
       const res = await fetch('/api/checkin/morning', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -343,10 +433,35 @@
       document.getElementById('fields-morning').style.display = 'none';
       document.getElementById('done-morning-time').textContent =
         'Submitted at ' + new Date().toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit'});
+      window.scrollTo(0, 0);
+      showDay();
     } catch(err) {
       btn.disabled = false; btn.textContent = 'Submit morning check-in';
       alert('Error: ' + err.message);
     }
+  }
+
+  // Today's total, if it's already on the Food page.
+  let foodLoaded = null;
+  async function fillFood() {
+    if (foodLoaded) return;
+    foodLoaded = {};
+    try {
+      const c = await api('/api/calories?days=2'), t = new Date(), i = c.dates.indexOf([t.getFullYear(), t.getMonth() + 1, t.getDate()].map(n => String(n).padStart(2, '0')).join('-'));
+      if (i < 0) return;
+      foodLoaded = {kcal: c.calories_eaten[i], protein: c.protein_g[i]};
+      if (!$('e-kcal').value) $('e-kcal').value = foodLoaded.kcal ?? '';
+      if (!$('e-protein').value) $('e-protein').value = foodLoaded.protein ?? '';
+    } catch (_) { /* they can still type it */ }
+  }
+  async function saveFood() {
+    const kcal = $('e-kcal').value, protein = $('e-protein').value;
+    if (!eTrack || (!kcal && !protein)) return;
+    if (!kcal) throw new Error('Add the calories too, or clear the protein.');
+    if (foodLoaded && +kcal === foodLoaded.kcal && (protein === '' ? null : +protein) === (foodLoaded.protein ?? null)) return;
+    const t = new Date(), entry = {date: [t.getFullYear(), t.getMonth() + 1, t.getDate()].map(n => String(n).padStart(2, '0')).join('-'), calories_eaten: Math.round(+kcal)};
+    if (protein) entry.protein_g = +protein;
+    await post('/api/calories/entry', entry);
   }
 
   async function submitEvening() {
@@ -354,6 +469,7 @@
     const btn = document.getElementById('e-submit');
     btn.disabled = true; btn.textContent = 'Submitting…';
     try {
+      await saveFood();  // first, because saving a total twice is harmless
       const res = await fetch('/api/checkin/evening', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -374,6 +490,8 @@
       document.getElementById('fields-evening').style.display = 'none';
       document.getElementById('done-evening-time').textContent =
         'Submitted at ' + new Date().toLocaleTimeString('en-GB', {hour:'2-digit',minute:'2-digit'});
+      window.scrollTo(0, 0);
+      showTomorrow();
     } catch(err) {
       btn.disabled = false; btn.textContent = 'Submit evening check-in';
       alert('Error: ' + err.message);
@@ -391,9 +509,10 @@
     buildYesNo('m-stretch', v => { mStretch = v; });
     buildYesNo('m-drinks',  v => { mDrinks  = v; });
     buildYesNo('e-workout', v => { eWorkout = v; });
-    buildYesNo('e-track',   v => { eTrack   = v; });
+    buildYesNo('e-track',   v => { eTrack   = v; $('e-food').style.display = v ? '' : 'none'; if (v) fillFood(); });
     buildYesNo('e-late',    v => { eLate    = v; });
     buildChoc('e-choc');
+    drawBody();
 
     let todayStatus = { morning: false, evening: false };
     try {
@@ -401,6 +520,10 @@
       if (res.ok) todayStatus = await res.json();
     } catch(_) {}
 
+    if (todayStatus.priority) {
+      $('e-priority').innerHTML = `<span class="field-label">This morning you wanted to</span>${esc(todayStatus.priority)}`;
+      $('e-priority').style.display = '';
+    }
     markDone('morning', todayStatus.morning);
     markDone('evening', todayStatus.evening);
     autoTab(todayStatus);

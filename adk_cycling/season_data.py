@@ -1,5 +1,5 @@
 """
-I/O for the Today, Season and Running pages: runs the BigQuery reads, loads the
+I/O for the daily picture, Training and Races pages: runs the BigQuery reads, loads the
 stores and hands plain rows to duathlon.py.
 
 Synchronous like plan_progress.py — call through asyncio.to_thread from routes, or
@@ -147,7 +147,8 @@ def get_today() -> dict[str, Any]:
         "done": [{"title": a["title"], "sport": du.sport(a["activity_type"]),
                   "km": round((a.get("distance_m") or 0) / 1000, 1),
                   "minutes": round((a.get("duration_s") or 0) / 60)} for a in done],
-        "week": week,
+        "week": {**week, "days": du.week_days(today, plan.get("sessions") or [], acts, week["suggestions"],
+                                              planned + extras)},
         "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight),
         "weight": weight,
         "basics": du.health_basics(stats, acts, _optional_rows("calorie_entries", "protein_g"),
@@ -218,3 +219,87 @@ def get_running() -> dict[str, Any]:
                   "secs": a.get("duration_s"), "pace_s": du.pace_s_per_km(a), "hr": a.get("avg_hr"),
                   "cadence": a.get("running_cadence_spm")} for a in reversed(runs)],
     }
+
+
+def _weekly(acts: list[dict], today: date, value) -> list[dict]:
+    """Twelve Monday-start weeks, oldest first, with value(activity) summed."""
+    monday = today - timedelta(days=today.weekday())
+    weeks = [{"week": (monday - timedelta(days=7 * i)).isoformat(), "n": 0} for i in range(11, -1, -1)]
+    index = {w["week"]: w for w in weeks}
+    for a in acts:
+        d = date.fromisoformat(str(a["date"])[:10])
+        wk = index.get((d - timedelta(days=d.weekday())).isoformat())
+        if wk:
+            wk["n"] += value(a)
+    return weeks
+
+
+def get_strength() -> dict[str, Any]:
+    today = today_local()
+    acts = [a for a in load_activities(84) if du.sport(a["activity_type"]) == "strength"]
+    phase = du.phase_for(today, season_store.load()["races"], du.season_window(today))
+    weeks = _weekly(acts, today, lambda a: 1)
+    last = max((str(a["date"])[:10] for a in acts), default=None)
+    return {
+        "target": du.PHASES[phase]["targets"]["strength"],
+        "phase": du.PHASES[phase]["label"],
+        "weeks": weeks,
+        "this_week": weeks[-1]["n"],
+        "days_since": (today - date.fromisoformat(last)).days if last else None,
+        "sessions": [{"date": str(a["date"])[:10], "title": a["title"],
+                      "minutes": round((a.get("duration_s") or 0) / 60)} for a in reversed(acts)][:12],
+    }
+
+
+def get_mind() -> dict[str, Any]:
+    """The written side of the check-ins, newest first."""
+    since = (today_local() - timedelta(days=60)).isoformat()
+
+    def rows(table: str, columns: str) -> list[dict]:
+        return _query(f"""
+            SELECT date, {columns} FROM `{PROJECT_ID}.garmin.{table}` WHERE date >= '{since}'
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY submitted_at DESC) = 1
+            ORDER BY date DESC
+        """)
+
+    evening, morning = rows("evening_checkin", "gratitude, notes"), rows("morning_checkin", "notes, priority")
+    notes = [{"date": str(r["date"])[:10], "when": when, "text": r["notes"].strip()}
+             for when, rs in (("Evening", evening), ("Morning", morning)) for r in rs if (r.get("notes") or "").strip()]
+    return {
+        "grateful": [{"date": str(r["date"])[:10], "text": r["gratitude"].strip()}
+                     for r in evening if (r.get("gratitude") or "").strip()][:20],
+        "notes": sorted(notes, key=lambda n: n["date"], reverse=True)[:20],
+    }
+
+
+def get_achievements() -> dict[str, Any]:
+    """Every achievement, from the whole history."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import achievements
+
+    def rows(sql: str) -> list[dict]:
+        try:
+            return _query(sql)
+        except Exception as exc:  # self-logged tables may not exist yet
+            LOGGER.warning("Achievements query skipped: %s", exc)
+            return []
+
+    g = f"{PROJECT_ID}.garmin"
+    with ThreadPoolExecutor(5) as pool:
+        acts = pool.submit(load_activities, 3650)
+        stats = pool.submit(_query, f"""
+            SELECT date, steps, step_goal, sleep_total_hr, weight_lbs FROM `{g}.garmin_stats`
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1""")
+        checkins = pool.submit(rows, f"""
+            SELECT date FROM `{g}.morning_checkin` UNION DISTINCT SELECT date FROM `{g}.evening_checkin`""")
+        food = pool.submit(rows, f"SELECT date FROM `{g}.calorie_entries` WHERE calories_eaten IS NOT NULL")
+        # The sync just after midnight on a Monday can still be finishing off last week.
+        weeks = pool.submit(rows, f"""
+            SELECT JSON_VALUE(context, '$.key') AS key, DATE(TIMESTAMP_SUB(timestamp, INTERVAL 3 HOUR)) AS date
+            FROM `{g}.coaching_log`
+            WHERE session_id = 'system-achievements' AND JSON_VALUE(context, '$.type') = 'kpi'""")
+        return achievements.collection(
+            acts.result(), stats.result(), [r["date"] for r in checkins.result()], [r["date"] for r in food.result()],
+            [(r["key"], str(r["date"])) for r in weeks.result() if r["key"] in achievements.WEEKLY_GOALS],
+            season_store.load()["races"], _target_weight_kg(), today_local())
