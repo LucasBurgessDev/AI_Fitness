@@ -441,14 +441,6 @@ async def health_analytics_page(request: Request):
     return templates.TemplateResponse(request, "health_analytics.html", {"email": session["email"]})
 
 
-@app.get("/training", response_class=HTMLResponse)
-async def training_analytics_page(request: Request):
-    session = _get_session(request)
-    if not session:
-        return RedirectResponse("/login")
-    return templates.TemplateResponse(request, "training_analytics.html", {"email": session["email"]})
-
-
 @app.get("/cycling", response_class=HTMLResponse)
 async def cycling_stats_page(request: Request):
     session = _get_session(request)
@@ -465,20 +457,15 @@ async def goals_page(request: Request):
     return templates.TemplateResponse(request, "goals.html", {"email": session["email"]})
 
 
-@app.get("/plan", response_class=HTMLResponse)
-async def plan_page(request: Request):
-    session = _get_session(request)
-    if not session:
-        return RedirectResponse("/login")
-    return templates.TemplateResponse(request, "plan.html", {"email": session["email"]})
-
-
 @app.get("/checkin", response_class=HTMLResponse)
 async def checkin_page(request: Request):
     session = _get_session(request)
     if not session:
         return RedirectResponse("/login")
-    return templates.TemplateResponse(request, "checkin.html", {"email": session["email"]})
+    import duathlon
+    return templates.TemplateResponse(
+        request, "checkin.html", {"email": session["email"], "body_areas": duathlon.BODY_AREAS},
+    )
 
 
 @app.get("/skin", response_class=HTMLResponse)
@@ -505,7 +492,7 @@ async def skin_lesion_page(request: Request, lesion_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Duathlon season: Today, Season and Running
+# Training, races and the daily picture
 # ---------------------------------------------------------------------------
 
 def _season_page(request: Request, template: str):
@@ -515,9 +502,35 @@ def _season_page(request: Request, template: str):
     return templates.TemplateResponse(request, template, {"email": session["email"]})
 
 
-@app.get("/today", response_class=HTMLResponse)
-async def today_page(request: Request):
-    return _season_page(request, "today.html")
+# Old addresses stay alive for bookmarks and notifications already on the phone.
+@app.get("/today")
+async def today_page():
+    return RedirectResponse("/goals")
+
+
+@app.get("/plan")
+async def plan_page():
+    return RedirectResponse("/training")
+
+
+@app.get("/training", response_class=HTMLResponse)
+async def training_page(request: Request):
+    return _season_page(request, "training.html")
+
+
+@app.get("/training/progress", response_class=HTMLResponse)
+async def training_progress_page(request: Request):
+    return _season_page(request, "training_analytics.html")
+
+
+@app.get("/strength", response_class=HTMLResponse)
+async def strength_page(request: Request):
+    return _season_page(request, "strength.html")
+
+
+@app.get("/mind", response_class=HTMLResponse)
+async def mind_page(request: Request):
+    return _season_page(request, "mind.html")
 
 
 @app.get("/season", response_class=HTMLResponse)
@@ -556,6 +569,18 @@ async def api_season(request: Request):
 async def api_running(request: Request):
     _require_session(request)
     return await _season_json("get_running")
+
+
+@app.get("/api/strength")
+async def api_strength(request: Request):
+    _require_session(request)
+    return await _season_json("get_strength")
+
+
+@app.get("/api/mind")
+async def api_mind(request: Request):
+    _require_session(request)
+    return await _season_json("get_mind")
 
 
 async def _season_update(mutate) -> None:
@@ -668,6 +693,7 @@ def _bq_insert_checkin(table_id: str, row: dict) -> None:
     errors = client.insert_rows_json(f"{PROJECT_ID}.garmin.{table_id}", [row])
     if errors:
         LOGGER.error("BQ insert errors for %s: %s", table_id, errors)
+        raise HTTPException(status_code=503, detail="Couldn't save your check-in. Try again.")
 
 
 # ---------------------------------------------------------------------------
@@ -679,18 +705,21 @@ async def api_checkin_today(request: Request):
     """Return whether morning and/or evening check-in has been submitted today."""
     _require_session(request)
     from google.cloud import bigquery
-    from datetime import date
-    today = date.today().isoformat()
+    import season_data
+    today = season_data.today_local().isoformat()
     client = bigquery.Client(project=PROJECT_ID)
-    result = {"morning": False, "evening": False, "date": today}
+    result = {"morning": False, "evening": False, "priority": "", "date": today}
     try:
         for kind, table in [("morning", "morning_checkin"), ("evening", "evening_checkin")]:
             sql = f"""
-            SELECT COUNT(*) AS n FROM `{PROJECT_ID}.garmin.{table}`
-            WHERE date = '{today}' AND source = 'app'
+            SELECT {"priority" if kind == "morning" else "'' AS priority"}
+            FROM `{PROJECT_ID}.garmin.{table}`
+            WHERE date = '{today}' AND source = 'app' ORDER BY submitted_at DESC LIMIT 1
             """
             rows = list(client.query(sql).result())
-            result[kind] = rows[0].n > 0 if rows else False
+            result[kind] = bool(rows)
+            if rows and kind == "morning":
+                result["priority"] = rows[0].priority or ""
     except Exception as exc:
         LOGGER.warning("checkin/today BQ error (table may not exist yet): %s", exc)
     return JSONResponse(result)
@@ -699,13 +728,14 @@ async def api_checkin_today(request: Request):
 @app.post("/api/checkin/morning")
 async def api_checkin_morning(request: Request):
     _require_session(request)
-    from datetime import datetime, timezone, date
+    from datetime import datetime, timezone
+    import season_data
     body = await request.json()
     now = datetime.now(timezone.utc)
     sub_id = str(uuid4())
     feeling = body.get("feeling", "")
     row = {
-        "date": date.today().isoformat(),
+        "date": season_data.today_local().isoformat(),
         "submitted_at": now.isoformat(),
         "feeling": feeling,
         "mood_score": _MOOD_SCORE.get(feeling),
@@ -736,13 +766,14 @@ async def api_checkin_morning(request: Request):
 @app.post("/api/checkin/evening")
 async def api_checkin_evening(request: Request):
     _require_session(request)
-    from datetime import datetime, timezone, date
+    from datetime import datetime, timezone
+    import season_data
     body = await request.json()
     now = datetime.now(timezone.utc)
     sub_id = str(uuid4())
     feeling = body.get("feeling", "")
     row = {
-        "date": date.today().isoformat(),
+        "date": season_data.today_local().isoformat(),
         "submitted_at": now.isoformat(),
         "did_workout": bool(body.get("did_workout")),
         "alcohol_drinks": float(body.get("alcohol_drinks", 0) or 0),
@@ -2300,9 +2331,27 @@ self.addEventListener('push', e => {
       body: payload.body,
       icon: '/icon-192.png',
       badge: '/icon-192.png',
+      // Dev and live both send reminders, so the same one can arrive twice. A
+      // matching tag replaces the first instead of stacking a second.
+      tag: payload.title + new Date().toDateString(),
       data: { url: payload.url },
     })
   );
+});
+
+// The browser can replace a registration on its own. Save the new one, or every
+// reminder after that goes nowhere.
+self.addEventListener('pushsubscriptionchange', e => {
+  e.waitUntil((async () => {
+    const { publicKey } = await (await fetch('/api/push/vapid-key')).json();
+    const raw = atob(publicKey.replace(/-/g, '+').replace(/_/g, '/'));
+    const sub = await self.registration.pushManager.subscribe({
+      userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)),
+    });
+    await fetch('/api/push/subscribe', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()),
+    });
+  })());
 });
 
 self.addEventListener('notificationclick', e => {
@@ -2509,7 +2558,7 @@ async def _check_plan_milestones(email: str, subs: list, private_key: str) -> in
             content=content,
             context=_json.dumps(ev),
         )
-        sent += _send_push_to_subs(subs, email, "🎉 Training plan milestone", content, private_key, url="/plan")
+        sent += _send_push_to_subs(subs, email, "🎉 Training plan milestone", content, private_key, url="/training")
     return sent
 
 
@@ -2543,7 +2592,7 @@ async def send_reminders():
                 "Morning check-in 🌅",
                 "How are you feeling today? Log your morning check-in.",
                 private_key,
-                url="/checkin",
+                url="/checkin?t=morning",
             )
 
         if reminders.get("training_reminder_enabled") and \
@@ -2564,7 +2613,7 @@ async def send_reminders():
                             body += f" — about {session['target_duration_min']} min"
             except Exception as exc:
                 LOGGER.warning("plan-aware training reminder failed, using generic text: %s", exc)
-            total_sent += _send_push_to_subs(subs, email, title, body, private_key, url="/plan")
+            total_sent += _send_push_to_subs(subs, email, title, body, private_key, url="/training")
 
         if reminders.get("evening_checkin_enabled") and \
                 current_hhmm == reminders.get("evening_checkin_time", "21:00"):
@@ -2573,7 +2622,7 @@ async def send_reminders():
                 "Evening check-in 🌙",
                 "How did today go? Take a moment to log your day.",
                 private_key,
-                url="/checkin",
+                url="/checkin?t=evening",
             )
 
         is_sunday = now.weekday() == 6
@@ -2608,6 +2657,9 @@ async def send_reminders():
     return JSONResponse({"sent": total_sent, "time": current_hhmm})
 
 
+PUSH_TTL_SECS = 3 * 60 * 60
+
+
 def _send_push_to_subs(
     subs: list,
     email: str,
@@ -2616,7 +2668,11 @@ def _send_push_to_subs(
     private_key_pem: str,
     url: str = "/",
 ) -> int:
-    """Send a push notification to all subscriptions. Returns count of successful sends."""
+    """Send a push notification to all subscriptions. Returns count of successful sends.
+
+    ttl matters: pywebpush defaults to 0, which tells the push service to drop the
+    message if the phone can't take it that second (asleep, no signal).
+    """
     import json as _json
     import push_store
     from py_vapid import Vapid
@@ -2640,8 +2696,12 @@ def _send_push_to_subs(
                 data=_json.dumps({"title": title, "body": body, "url": url}),
                 vapid_private_key=vapid,
                 vapid_claims={"sub": "mailto:coach@cycling-coach.app"},
+                ttl=PUSH_TTL_SECS,
+                headers={"Urgency": "high"},
+                timeout=10,
             )
             sent += 1
+            LOGGER.info("Push accepted: %s", title)
         except Exception as exc:
             # 404/410 = subscription expired; remove it
             status = getattr(getattr(exc, "response", None), "status_code", None)

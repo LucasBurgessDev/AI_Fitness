@@ -5,9 +5,9 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}
+{% block page_style %}{% include "_season_shared.html" %}
 <style>
-  .cal-main { flex: 1; max-width: 920px; margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
+  .cal-main { flex: 1; max-width: var(--page); margin: 0 auto; width: 100%; padding: 1.5rem 1rem 4rem; }
   .cal-title { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 1.5rem; }
 
   /* ── Date nav ── */
@@ -118,7 +118,8 @@
 
 {% block content %}
 <div class="cal-main">
-  <div class="cal-title">Calorie Tracking</div>
+  <div class="cal-title">Food</div>
+  <section class="card" id="fuel-card" hidden></section>
 
   <!-- Date navigation -->
   <div class="date-nav">
@@ -576,5 +577,15 @@
   }
 
   document.addEventListener('DOMContentLoaded', init);
+
+  // Today's target. If it can't load, the calorie log below still works.
+  api('/api/today').then(d => {
+    const f = d.fuel, box = $('fuel-card');
+    box.innerHTML = f ? `<h2>Eat today: ${esc(f.label.toLowerCase())}</h2>
+      <div class="trio"><div><b class="num">${f.kcal.toLocaleString()}</b><span>kcal</span></div><div><b class="num">${f.carbs_g} g</b><span>carbs</span></div><div><b class="num">${f.protein_g} g</b><span>protein</span></div></div>
+      <p class="sub">${esc(f.why)} That's ${f.everyday_kcal.toLocaleString()} for a normal day${f.session_kcal ? `, plus ${f.session_kcal} for training` : ''}${f.deficit_kcal ? `, minus ${f.deficit_kcal} to lose weight steadily` : ''}.</p>`
+      : `<h2>Eat today</h2><p class="sub">Your food target appears after five full days of watch data.</p>`;
+    box.hidden = false;
+  }).catch(() => {});
 </script>
 {% endblock %}

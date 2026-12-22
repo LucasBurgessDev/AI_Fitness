@@ -1,13 +1,15 @@
 <style>
-  .page { flex: 1; width: 100%; max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+  .page { flex: 1; width: 100%; max-width: var(--page); margin: 0 auto; padding: 1.5rem 1rem 3rem; }
   .page h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
   .page h2 { font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; }
+  .card h2 { font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; }
   .sub { color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; }
   .page-head { margin-bottom: 1.25rem; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.2rem; margin-bottom: 1rem; }
   .num { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
   .row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.6rem 0; border-top: 1px solid var(--border); font-size: 0.9rem; }
   .row:first-of-type { border-top: 0; }
+  .card > .row:only-child { padding: 0; }
   .row small { display: block; color: var(--text-muted); font-size: 0.8rem; line-height: 1.45; margin-top: 0.15rem; }
   .row > .num { white-space: nowrap; }
   .btn { background: var(--accent); color: var(--ground); border: 0; border-radius: 8px; padding: 0.65rem 1.1rem; font: 600 0.9rem inherit; font-family: inherit; cursor: pointer; }
@@ -24,6 +26,12 @@
   .bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; margin-top: 0.45rem; }
   .bar i { display: block; height: 100%; background: var(--accent); }
   .bar i.full { background: var(--green); }
+  .link { color: var(--accent); }
+  .verdict { border-left: 5px solid var(--v); } .card.verdict h2 { color: var(--v); font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 0; }
+  .v-go { --v: var(--green); } .v-ease, .v-swap { --v: var(--amber); } .v-rest { --v: var(--watts); } .v-unknown { --v: var(--text-muted); }
+  .signals { display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; margin-top: 0.9rem; font-size: 0.83rem; } .signals span { color: var(--text-muted); }
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; margin: 0.2rem 0 0.8rem; }
+  .trio b { display: block; font-size: 1.2rem; white-space: nowrap; } .trio span { font-size: 0.8rem; color: var(--text-muted); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <script>
@@ -39,5 +47,15 @@
     return data;
   }
   const post = (url, body) => api(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const sessionRows = D => {
+    const plan = D.sessions.map(s => `<div class="row s-${s.sport}"><div><span class="dot"></span>${esc(s.title)}${s.status === 'completed' ? ' ✓' : ''}
+      <small>${esc(s.description)}${s.note ? '<br>' + esc(s.note) : ''}</small></div><span class="num">${s.target_duration_min ? s.target_duration_min + ' min' : ''}</span></div>`);
+    const extra = D.extras.map(s => `<div class="row s-${s.kind}"><div><span class="dot"></span>${esc(s.title)}<small>${esc(s.how)}</small></div><span class="num">${s.minutes} min</span></div>`);
+    const done = D.sessions.length ? [] : D.done.map(s => `<div class="row s-${s.sport}"><div><span class="dot"></span>${esc(s.title)} ✓</div><span class="num">${s.km ? s.km + ' km' : s.minutes + ' min'}</span></div>`);
+    return [...plan, ...done, ...extra].join('') || '<p class="sub">Nothing planned. Rest counts as training.</p>';
+  };
+  const verdictCard = r => `<section class="card verdict v-${r.verdict}"><h2>${esc(r.headline)}</h2><p style="margin-top:0.35rem;line-height:1.5">${esc(r.advice)}</p>
+    <div class="signals">${r.signals.map(s => `<div><span>${esc(s.name)}</span> ${esc(s.value)}</div>`).join('')}</div>
+    ${r.synced_today ? '' : `<p class="sub" style="margin-top:0.7rem">No watch data for today yet, so last night isn't counted.</p>`}</section>`;
   const fail = e => { $('root').innerHTML = `<div class="card">${esc(e.message)}</div>`; };
 </script>

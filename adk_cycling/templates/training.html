@@ -5,12 +5,24 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}
+{% block page_style %}{% include "_season_shared.html" %}
+<style>
+  .tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 1rem; font-size: 0.8rem; color: var(--text-muted); }
+  .tally div { white-space: nowrap; } .tally .dot { margin-right: 0.3rem; }
+  .tally b { display: block; color: var(--text); font-size: 1.15rem; }
+  .wday { display: flex; gap: 0.9rem; padding: 0.7rem 0; border-top: 1px solid var(--border); }
+  .wname { width: 2.6rem; flex-shrink: 0; font-size: 0.82rem; color: var(--text-muted); } .wname small { display: block; font-size: 0.78rem; }
+  .now .wname { color: var(--accent); font-weight: 600; }
+  .wlist { flex: 1; min-width: 0; display: grid; gap: 0.6rem; }
+  .witem { display: flex; justify-content: space-between; gap: 0.8rem; font-size: 0.9rem; } .witem .num { white-space: nowrap; }
+  .witem small { display: block; color: var(--text-muted); font-size: 0.79rem; line-height: 1.4; margin-left: 1.05rem; }
+  .is-missed { opacity: 0.6; } .is-planned .dot, .is-suggested .dot { background: none; box-shadow: inset 0 0 0 2px var(--leg); }
+</style>
 <style>
   .page-main {
     flex: 1;
     padding: 1.5rem;
-    max-width: 1100px;
+    max-width: var(--page);
     margin: 0 auto;
     width: 100%;
   }
@@ -84,10 +96,7 @@
 
 {% block content %}
 <div class="page-main">
-  <div class="toolbar">
-    <h2>Training Plan</h2>
-    <a href="/chat">Ask the coach to adjust this →</a>
-  </div>
+  <div id="root" class="sub">Loading your week…</div>
 
   <div id="loading" class="loading-state"><div class="spinner"></div> Loading…</div>
   <div id="plan-root" style="display:none"></div>
@@ -119,8 +128,6 @@
     if (!canvas) return;
     charts[id] = new Chart(canvas, config);
   }
-
-  const STATUS_LABEL = { pending: 'Upcoming', completed: 'Done', missed: 'Missed' };
 
   // Shared by the empty-state "set a goal" form and the active-plan "change goal"
   // form — both post to the same /api/plan/create, which fully replaces whatever
@@ -244,12 +251,7 @@
       </div>
 
       <div class="card">
-        <h3 style="font-size:0.85rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:0.9rem">This week</h3>
-        ${renderSessionsTable(plan.sessions, todayIso)}
-      </div>
-
-      <div class="card">
-        <h3 style="font-size:0.85rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:0.9rem">Planned vs actual training load</h3>
+        <h3 style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.9rem">Planned vs actual training</h3>
         <div class="chart-wrap"><canvas id="chart-load"></canvas></div>
       </div>
     `;
@@ -292,26 +294,6 @@
     }).join('');
   }
 
-  function renderSessionsTable(sessions, todayIso) {
-    const weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate() - weekAgo.getDay() + 1);
-    const weekStart = weekAgo.toISOString().slice(0, 10);
-    const weekEndDate = new Date(weekAgo); weekEndDate.setDate(weekEndDate.getDate() + 6);
-    const weekEnd = weekEndDate.toISOString().slice(0, 10);
-    const week = sessions.filter(s => s.date >= weekStart && s.date <= weekEnd).sort((a, b) => a.date.localeCompare(b.date));
-    if (!week.length) return '<div class="no-data">No sessions this week.</div>';
-    const rows = week.map(s => `
-      <tr>
-        <td>${s.date}${s.date === todayIso ? ' (today)' : ''}</td>
-        <td>${s.title}</td>
-        <td>${s.target_duration_min ? s.target_duration_min + ' min' : '—'}</td>
-        <td><span class="status-pill status-${s.status}">${STATUS_LABEL[s.status] || s.status}</span></td>
-      </tr>`).join('');
-    return `<div style="overflow-x:auto"><table class="sessions">
-      <thead><tr><th>Date</th><th>Session</th><th>Duration</th><th>Status</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table></div>`;
-  }
-
   function renderLoadChart(weeks) {
     if (!weeks || !weeks.length) {
       document.getElementById('chart-load').parentElement.innerHTML = '<div class="no-data">Not enough data yet — check back after your first week.</div>';
@@ -352,6 +334,19 @@
     }
   }
 
-  document.addEventListener('DOMContentLoaded', loadPlan);
+  const TAG = {done: 'Done', missed: 'Missed', planned: 'Planned', suggested: 'Add-on'};
+  function renderWeek(D) {
+    const w = D.week, KINDS = [['run', 'Runs'], ['ride', 'Rides'], ['brick', 'Bricks'], ['strength', 'Strength']];
+    $('root').className = '';
+    $('root').innerHTML = `
+      <section class="card"><h2>Today</h2>${sessionRows(D)}<p class="sub" style="margin-top:0.6rem">${esc(D.readiness.headline)}. ${D.body ? '' : '<a class="link" href="/checkin?t=morning">Check in</a> to adjust this to how you feel.'}</p></section>
+      <section class="card"><h2>This week</h2>
+        <div class="tally">${KINDS.map(([k, l]) => `<div class="s-${k}"><b class="num">${w.done[k]}/${w.targets[k]}</b><span class="dot"></span>${l}</div>`).join('')}</div>
+        ${w.days.map(d => `<div class="wday${d.date === D.date ? ' now' : ''}"><div class="wname">${day(d.date, {weekday: 'short'})}<small>${day(d.date, {day: 'numeric'})}</small></div>
+          <div class="wlist">${d.items.map(s => `<div class="witem s-${s.sport} is-${s.state}"><div><span class="dot"></span>${esc(s.title)}<small>${TAG[s.state]}</small></div>
+            <span class="num">${s.km ? s.km + ' km' : s.minutes ? s.minutes + ' min' : ''}</span></div>`).join('') || '<span class="sub">Rest</span>'}</div></div>`).join('')}
+        <p class="sub" style="margin-top:0.8rem">${D.has_plan ? 'Planned sessions come from Garmin. Add-ons are what this app suggests around them, always easy.' : 'No Garmin Coach plan is active, so these are all suggestions.'}</p></section>`;
+  }
+  document.addEventListener('DOMContentLoaded', () => { api('/api/today').then(renderWeek).catch(fail); loadPlan(); });
 </script>
 {% endblock %}
