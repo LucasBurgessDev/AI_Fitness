@@ -1,0 +1,220 @@
+"""
+I/O for the Today, Season and Running pages: runs the BigQuery reads, loads the
+stores and hands plain rows to duathlon.py.
+
+Synchronous like plan_progress.py — call through asyncio.to_thread from routes, or
+directly from agent.py's plain-def tools.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import duathlon as du
+import season_store
+
+LOGGER = logging.getLogger(__name__)
+PROJECT_ID = os.environ.get("PROJECT_ID", "health-data-482722")
+
+
+def today_local() -> date:
+    """Cloud Run runs in UTC; for an hour after midnight in summer that's yesterday."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Europe/London")).date()
+    except Exception:
+        return date.today()
+
+
+def _query(sql: str) -> list[dict]:
+    import bq_cache
+    from google.cloud import bigquery
+    client = bigquery.Client(project=PROJECT_ID)
+    for _ in range(5):
+        try:
+            return bq_cache.query(client, sql)
+        except Exception as exc:
+            patched = bq_cache.patch_missing_column(sql, exc)
+            if not patched:
+                raise
+            sql = patched
+    return bq_cache.query(client, sql)
+
+
+def load_activities(days: int = 84) -> list[dict]:
+    since = (today_local() - timedelta(days=days)).isoformat()
+    rows = _query(f"""
+        SELECT activity_id, date, start_time_local, title, activity_type, distance_m, duration_s,
+               calories, avg_hr, max_hr, elevation_gain_m, running_cadence_spm,
+               hr_zone_1_secs, hr_zone_2_secs, hr_zone_3_secs, hr_zone_4_secs, hr_zone_5_secs
+        FROM `{PROJECT_ID}.garmin.garmin_activities`
+        WHERE date >= '{since}'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY run_date DESC) = 1
+    """)
+    return du.drop_double_recordings(rows)
+
+
+def load_stats(days: int = 35) -> list[dict]:
+    since = (today_local() - timedelta(days=days)).isoformat()
+    return _query(f"""
+        SELECT date, sleep_score, sleep_total_hr, hrv_avg, rhr, body_battery_high,
+               race_5k_secs, race_10k_secs, cals_total, cals_active, weight_lbs, steps
+        FROM `{PROJECT_ID}.garmin.garmin_stats`
+        WHERE date >= '{since}'
+        QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY run_date DESC, timestamp DESC) = 1
+        ORDER BY date DESC
+    """)
+
+
+def _plan() -> dict:
+    """The Garmin (or custom) plan with statuses as last computed. Never fatal: these
+    pages are still useful without a plan."""
+    try:
+        import plan_progress
+        import plan_store
+        plan_progress.ensure_garmin_plan_synced()
+        plan = plan_store.load()
+        return plan if plan.get("active") else {}
+    except Exception as exc:
+        LOGGER.warning("Plan unavailable for season pages: %s", exc)
+        return {}
+
+
+def _optional_rows(table: str, column: str) -> list[dict]:
+    """Self-logged data. The table may not exist yet, and one missing card
+    shouldn't take the whole page down."""
+    since = (today_local() - timedelta(days=8)).isoformat()
+    order = "updated_at" if table == "calorie_entries" else "submitted_at"
+    try:
+        return _query(f"""
+            SELECT date, {column} FROM `{PROJECT_ID}.garmin.{table}` WHERE date >= '{since}'
+            QUALIFY ROW_NUMBER() OVER (PARTITION BY date ORDER BY {order} DESC) = 1
+        """)
+    except Exception as exc:
+        LOGGER.warning("%s unavailable: %s", table, exc)
+        return []
+
+
+def _target_weight_kg() -> float:
+    """The weight goal from Settings, so it lives in one place."""
+    import profile as profile_store
+    kpi = (profile_store.load().get("kpis") or {}).get("target_weight_kg") or {}
+    return float(kpi.get("target") or profile_store.DEFAULTS["kpis"]["target_weight_kg"]["target"])
+
+
+def _weight_kg(stats: list[dict]) -> float:
+    for r in stats:
+        if r.get("weight_lbs"):
+            return float(r["weight_lbs"]) / 2.20462
+    import profile as profile_store
+    return float(profile_store.load().get("weight_kg") or 80)
+
+
+def get_today() -> dict[str, Any]:
+    today = today_local()
+    iso = today.isoformat()
+    season = season_store.load()
+    races, log = season["races"], season["body_log"]
+    acts, stats, plan = load_activities(56), load_stats(), _plan()
+    window = du.season_window(today)
+    phase = du.phase_for(today, races, window)
+    ready = du.readiness(stats, log.get(iso), log, today)
+    week = du.fill_week(today, phase, plan.get("sessions") or [], acts, races, ready["can_run"])
+
+    planned = [s for s in plan.get("sessions") or [] if s["date"] == iso and s["session_type"] != "rest"]
+    extras = [s for s in week["suggestions"] if s["date"] == iso]
+    done = [a for a in acts if str(a["date"])[:10] == iso]
+    planned = du.adapt_sessions(planned, ready)
+    extras = du.adapt_sessions(extras, ready)
+    # Sessions already done keep counting towards the day's food.
+    fuel_sessions = planned + extras + (
+        [{"session_type": "done", "kind": du.sport(a["activity_type"]), "minutes": (a.get("duration_s") or 0) / 60,
+          "kcal": a.get("calories")}
+         for a in done] if not planned else [])
+    kind = du.day_type(today, fuel_sessions, races)
+    race = du.next_race(today, races)
+    kg = _weight_kg(stats)
+    weight = du.weight_path(stats, _target_weight_kg(), today)
+    return {
+        "date": iso,
+        "phase": {"key": phase, **du.PHASES[phase]},
+        "readiness": ready,
+        "sessions": [{**{k: s.get(k) for k in ("title", "description", "target_duration_min", "note", "status")},
+                      "sport": s.get("kind") or du.session_sport(s)} for s in planned],
+        "extras": extras,
+        "done": [{"title": a["title"], "sport": du.sport(a["activity_type"]),
+                  "km": round((a.get("distance_m") or 0) / 1000, 1),
+                  "minutes": round((a.get("duration_s") or 0) / 60)} for a in done],
+        "week": week,
+        "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight),
+        "weight": weight,
+        "basics": du.health_basics(stats, acts, _optional_rows("calorie_entries", "protein_g"),
+                                   _optional_rows("evening_checkin", "alcohol_drinks"), kg, today),
+        "next_race": {**race, "days": (date.fromisoformat(race["date"]) - today).days} if race else None,
+        "season_opens_in": max((window[0] - today).days, 0),
+        "body": log.get(iso),
+        "body_areas": du.BODY_AREAS,
+        "has_plan": bool(plan),
+    }
+
+
+def get_season() -> dict[str, Any]:
+    today = today_local()
+    races = sorted(season_store.load()["races"], key=lambda r: r["date"])
+    acts, stats = load_activities(84), load_stats()
+    window = du.season_window(today)
+    run_ref = du.run_reference(stats, [a for a in acts if du.sport(a["activity_type"]) == "run"])
+    bike_ref = du.bike_reference([a for a in acts if du.sport(a["activity_type"]) == "ride"])
+    phase = du.phase_for(today, races, window)
+
+    out = []
+    for r in races:
+        rd = date.fromisoformat(r["date"])
+        item = {**r, "days": (rd - today).days}
+        if rd >= today:
+            item["estimate"] = du.estimate(r, run_ref, bike_ref)
+            item["gates"] = du.race_gates(r, acts, today)
+        if rd <= today:
+            item["result"] = du.stitch_race([a for a in acts if str(a["date"])[:10] == r["date"]]) or r.get("result")
+        out.append(item)
+    return {
+        "today": today.isoformat(), "window": [d.isoformat() for d in window],
+        "phase": {"key": phase, **du.PHASES[phase]},
+        "timeline": du.timeline(today, races, window),
+        "races": out, "bricks": du.find_bricks(acts)[::-1][:8],
+        "missing": [n for n, ref in (("a recent run of 3 km or more", run_ref),
+                                     ("an outdoor ride of 15 km or more", bike_ref)) if not ref],
+    }
+
+
+def get_running() -> dict[str, Any]:
+    today = today_local()
+    acts, stats = load_activities(84), load_stats()
+    runs = [a for a in acts if du.sport(a["activity_type"]) == "run"]
+    monday = today - timedelta(days=today.weekday())
+    weeks = [{"week": (monday - timedelta(days=7 * i)).isoformat(), "km": 0.0} for i in range(11, -1, -1)]
+    index = {w["week"]: w for w in weeks}
+    easy = hard = 0.0
+    for a in runs:
+        d = date.fromisoformat(str(a["date"])[:10])
+        wk = index.get((d - timedelta(days=d.weekday())).isoformat())
+        if wk:
+            wk["km"] = round(wk["km"] + (a.get("distance_m") or 0) / 1000, 1)
+        if (today - d).days < 28:
+            z = [a.get(f"hr_zone_{i}_secs") or 0 for i in range(1, 6)]
+            easy += sum(z[:2])
+            hard += sum(z[2:])
+    ref = du.run_reference(stats, runs)
+    return {
+        "guard": du.run_guard(acts, today),
+        "weeks": weeks,
+        "easy_pct": round(100 * easy / (easy + hard)) if easy + hard else None,
+        "predictions": [{"label": n, "secs": round(du.riegel(ref["km"], ref["secs"], km))}
+                        for n, km in (("5K", 5), ("10K", 10), ("Half", 21.1))] if ref else [],
+        "prediction_source": ref["source"] if ref else None,
+        "runs": [{"date": str(a["date"])[:10], "title": a["title"], "km": round((a.get("distance_m") or 0) / 1000, 2),
+                  "secs": a.get("duration_s"), "pace_s": du.pace_s_per_km(a), "hr": a.get("avg_hr"),
+                  "cadence": a.get("running_cadence_spm")} for a in reversed(runs)],
+    }
