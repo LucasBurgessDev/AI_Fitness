@@ -307,9 +307,9 @@
       <span class="hdr-brand-name">Health Coach</span>
     </a>
     <nav class="hdr-nav">
+      <a href="/goals" class="{{ 'active' if request.url.path == '/goals' else '' }}">Goals</a>
       <a href="/today" class="{{ 'active' if request.url.path == '/today' else '' }}">Today</a>
       <a href="/season" class="{{ 'active' if request.url.path == '/season' else '' }}">Season</a>
-      <a href="/goals" class="{{ 'active' if request.url.path == '/goals' else '' }}">Goals</a>
       <a href="/training" class="{{ 'active' if request.url.path == '/training' else '' }}">Training</a>
       <a href="/cycling" class="{{ 'active' if request.url.path == '/cycling' else '' }}">Cycling</a>
       <a href="/running" class="{{ 'active' if request.url.path == '/running' else '' }}">Running</a>
@@ -335,19 +335,19 @@
     <div class="more-sheet" id="more-sheet" hidden>
       {% for href, icon, label in [
         ('/plan', '🎯', 'Plan'), ('/running', '🏃', 'Running'), ('/cycling', '🚴', 'Cycling'),
-        ('/training', '📈', 'Training'), ('/health', '♥', 'Health'), ('/goals', '⊙', 'Goals'),
+        ('/training', '📈', 'Training'), ('/health', '♥', 'Health'),
         ('/checkin', '✓', 'Check-in'), ('/skin', '🩹', 'Skin'), ('/settings', '⚙', 'Settings'),
       ] %}
       <a href="{{ href }}" class="{{ 'active' if path.startswith(href) else '' }}"><span class="bn-icon">{{ icon }}</span>{{ label }}</a>
       {% endfor %}
     </div>
     <div class="bottom-nav-inner">
-      {% set main = [('/today', '☀', 'Today'), ('/season', '🏁', 'Season'), ('/calories', '🍽', 'Food'), ('/chat', '💬', 'Coach')] %}
+      {% set main = [('/goals', '⊙', 'Goals'), ('/today', '☀', 'Today'), ('/season', '🏁', 'Season'), ('/calories', '🍽', 'Food'), ('/chat', '💬', 'Coach')] %}
       {% for href, icon, label in main %}
       <a href="{{ href }}" class="{{ 'active' if path == href else '' }}"><span class="bn-icon">{{ icon }}</span>{{ label }}</a>
       {% endfor %}
       <button type="button" id="more-btn" aria-expanded="false" aria-controls="more-sheet"
-        class="{{ 'active' if path not in ['/today', '/season', '/calories', '/chat'] else '' }}"><span class="bn-icon">☰</span>More</button>
+        class="{{ 'active' if path not in ['/goals', '/today', '/season', '/calories', '/chat'] else '' }}"><span class="bn-icon">☰</span>More</button>
     </div>
   </nav>
   <div class="bottom-nav-spacer"></div>

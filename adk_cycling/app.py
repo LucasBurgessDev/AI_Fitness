@@ -212,7 +212,7 @@ async def index(request: Request):
     session = _get_session(request)
     if not session:
         return RedirectResponse("/login")
-    return RedirectResponse("/today")
+    return RedirectResponse("/goals")
 
 
 @app.get("/chat", response_class=HTMLResponse)
