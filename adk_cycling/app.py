@@ -508,6 +508,7 @@ async def settings_post(request: Request):
         "goals": (form.get("goals", "") or "").strip(),
         "equipment": (form.get("equipment", "") or "").strip(),
         "location": location,
+        "commute_days": [i for i in range(5) if form.get(f"commute_{i}") == "true"] if form.get("commute_shown") else current_profile.get("commute_days", []),
         "reminders": {
             "morning_checkin_enabled": form.get("morning_checkin_enabled") == "true",
             "morning_checkin_time": form.get("morning_checkin_time", "07:30"),
@@ -2448,18 +2449,6 @@ async def _check_plan_milestones(email: str, subs: list, private_key: str) -> in
     return sent
 
 
-def _ride_weather(today: str) -> str:
-    """The plan's weather note for today's ride, or nothing."""
-    try:
-        import plan_progress
-        p = profile_store.load()
-        s = plan_progress.suggest_next_session(p.get("equipment", ""), p.get("location") or {})
-        return s["adjusted_session"]["note"] if s.get("swapped") and s["session"]["date"] == today else ""
-    except Exception as exc:
-        LOGGER.warning("Weather note unavailable: %s", exc)
-        return ""
-
-
 async def _send_daily_reminders(email: str, subs: list, private_key: str, reminders: dict, now) -> int:
     """Check-ins, training and the Sunday review. Each is worded from today's data, stays
     quiet if there's nothing left to do, and goes out once however many copies of the
@@ -2475,9 +2464,7 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
     if due:
         try:
             day = await asyncio.to_thread(season_data.get_next, email)
-            messages = [(k, rules.BUILD[k](day, day["log"])) for k in due if k != "training_reminder"]
-            if "training_reminder" in due:
-                messages.append(("training_reminder", rules.training(day, day["log"], await asyncio.to_thread(_ride_weather, day["date"]))))
+            messages = [(k, rules.BUILD[k](day, day["log"])) for k in due]
         except Exception as exc:
             LOGGER.warning("Reminder data unavailable, sending plain ones: %s", exc)
             plain = {"morning_checkin": ("Morning check-in 🌅", "How are you feeling today?", "/checkin?t=morning"),

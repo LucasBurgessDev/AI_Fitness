@@ -126,3 +126,99 @@ def geocode(place_name: str) -> Optional[dict[str, Any]]:
         "lat": r.get("latitude"),
         "lon": r.get("longitude"),
     }
+
+
+# ── Is it a day for the bike? ────────────────────────────────────────────────
+
+# ASSUMPTION: what counts as grim on a bike. Runs have no such rule.
+WET_MM, WET_LIKELY_MM, LIKELY_PCT, GUST_KPH, ICE_C = 0.5, 0.2, 50, 55, 1.0
+SNOW = {56, 57, 66, 67, 71, 73, 75, 77, 85, 86}
+STORM = {95, 96, 99}
+_OUTLOOK_TTL_S, _FAILED_TTL_S = 1800, 120
+_outlooks: dict[tuple, tuple[float, dict]] = {}
+
+
+def _hour_name(h: int) -> str:
+    return "noon" if h == 12 else f"{(h - 1) % 12 + 1} {'am' if h < 12 else 'pm'}"
+
+
+def _why(h: dict) -> str:
+    """What's wrong with an hour, or nothing."""
+    if h["code"] in STORM:
+        return "storm"
+    if h["code"] in SNOW:
+        return "snow"
+    if h["temp"] is not None and h["temp"] <= ICE_C:
+        return "ice"
+    if h["mm"] >= WET_MM or (h["mm"] >= WET_LIKELY_MM and h["pct"] >= LIKELY_PCT):
+        return "rain"
+    return "wind" if h["gust"] >= GUST_KPH else ""
+
+
+def judge(hours: list[dict], working: bool) -> Optional[dict]:
+    """One day's verdict for riding, from its hours: good, window (part of it is fine) or
+    grim. `working` leaves only before and after work to ride in. Pure."""
+    slots = [(6, 9), (17, 21)] if working else [(8, 18)]
+    usable = [[h for h in hours if a <= h["hour"] < b] for a, b in slots]
+    every = [h for part in usable for h in part]
+    if not every:
+        return None
+    bad = [(h, w) for h in every if (w := _why(h))]
+    danger = {"storm": "Thunderstorms about, so check before you run.", "ice": "It could be icy, so watch your footing."}
+    found = {w for _, w in bad}
+    out = {"state": "good", "text": "Fine for riding", "danger": next((danger[k] for k in ("storm", "ice") if k in found), ""),
+           "code": max((h["code"] for h in every), default=0), "low": min(h["temp"] for h in every if h["temp"] is not None) if any(h["temp"] is not None for h in every) else None,
+           "high": max((h["temp"] for h in every if h["temp"] is not None), default=None),
+           "to_work": next((w for h, w in bad if h["hour"] == 8), ""), "home": next((w for h, w in bad if h["hour"] in (17, 18)), "")}
+    if not bad:
+        return out
+    best: list[dict] = []
+    for part in usable:
+        run: list[dict] = []
+        for h in part:
+            run = [] if _why(h) else run + [h]
+            if len(run) > len(best):
+                best = run
+    names = [w for _, w in bad]
+    main = "storm" if "storm" in found else "snow" if "snow" in found else max(sorted(found), key=names.count)
+    gust, cold = max(h["gust"] for h in every), out["low"]
+    most = len(bad) >= len(every) * 0.6
+    text = {"storm": "Thunderstorms", "snow": "Snow or freezing rain", "rain": "Wet most of the day" if most and not working else "Rain when you'd be riding" if most else "Rain about",
+            "wind": f"Gusts up to {gust:.0f} km/h", "ice": f"Down to {cold:.0f}°, so ice is likely" if cold is not None else "Icy"}[main]
+    if len(best) >= (1 if working else 2):
+        return {**out, "state": "window", "hours": len(best), "text": f"{text}, but {_hour_name(best[0]['hour'])} to {_hour_name(best[-1]['hour'] + 1)} looks fine"}
+    return {**out, "state": "grim", "text": text}
+
+
+def outlook(lat: Optional[float], lon: Optional[float], off_work: Any, now: Any) -> dict[str, dict]:
+    """{date: judge()} for the next seven days, or {} when there's no forecast. Hours that
+    have gone don't count. off_work(date) says whether a day has no work in it."""
+    import time
+    if lat is None or lon is None:
+        return {}
+    key = (round(lat, 3), round(lon, 3))
+    kept = _outlooks.get(key)
+    if kept is None or time.monotonic() > kept[0]:
+        try:
+            with httpx.Client(timeout=4) as client:  # pages wait for this
+                resp = client.get(_FORECAST_URL, params={"latitude": lat, "longitude": lon, "forecast_days": 7, "timezone": "Europe/London",
+                                                         "hourly": "temperature_2m,precipitation,precipitation_probability,wind_gusts_10m,weather_code"})
+                resp.raise_for_status()
+                h = resp.json()["hourly"]
+            days: dict[str, list[dict]] = {}
+            for t, temp, mm, pct, gust, code in zip(h["time"], h["temperature_2m"], h["precipitation"], h["precipitation_probability"], h["wind_gusts_10m"], h["weather_code"]):
+                days.setdefault(t[:10], []).append({"hour": int(t[11:13]), "temp": temp, "mm": mm or 0, "pct": pct or 0, "gust": gust or 0, "code": code or 0})
+            kept = (time.monotonic() + _OUTLOOK_TTL_S, days)
+        except Exception as exc:
+            LOGGER.warning("Riding forecast unavailable: %s", exc)
+            kept = (time.monotonic() + _FAILED_TTL_S, kept[1] if kept else {})
+        _outlooks[key] = kept
+    from datetime import date
+    today, out = now.date().isoformat(), {}
+    for iso, hours in kept[1].items():
+        if iso < today:
+            continue
+        left = [x for x in hours if iso > today or x["hour"] >= now.hour]
+        if verdict := judge(left, not off_work(date.fromisoformat(iso))):
+            out[iso] = verdict
+    return out

@@ -176,11 +176,14 @@ def week_card(_: str) -> dict:
              "items": [{"sport": i["sport"], "state": i["state"], "title": i["title"]} for i in x["items"]]} for x in d["week"]["days"]]
     rows = []
     for x in d["week"]["days"]:
+        if x["event"] and x["date"] >= d["date"]:
+            rows.append({"title": x["event"]["label"], "text": _day(x["date"], "%A"), "sport": "other"})
         for i in x["items"]:
             if i["state"] in ("planned", "suggested"):
-                rows.append({"title": i["title"], "text": _day(x["date"], "%A"), "sport": i["sport"], "value": f"{i['minutes']} min" if i.get("minutes") else ""})
+                rows.append({"title": i["title"], "text": _day(x["date"], "%A") + (f". {i['weather']}" if i["weather"] else ""), "sport": i["sport"], "value": f"{i['minutes']} min" if i.get("minutes") else ""})
+    left = sum(1 for x in days for i in x["items"] if i["state"] in ("planned", "suggested"))
     done = sum(1 for x in days for i in x["items"] if i["state"] == "done")
-    return _new("card", title="Your week", sub=f"{done} done, {len(rows)} to go", days=days, rows=rows, link={"href": "/training", "text": "Open the week"})
+    return _new("card", title="Your week", sub=f"{done} done, {left} to go", days=days, rows=rows, link={"href": "/training", "text": "Open the week"})
 
 
 def race_card(name: str) -> dict:
@@ -308,18 +311,16 @@ ICONS = ((0, 1, "☀️"), (2, 2, "⛅"), (3, 3, "☁️"), (45, 48, "🌫️"),
 
 
 def weather_card(_: str) -> dict:
+    """The next week, judged for riding in the hours they have free."""
     import profile as profile_store
-    import weather
-    loc = profile_store.load().get("location") or {}
-    if loc.get("lat") is None:
-        raise ValueError("Add a location in Settings to see the weather.")
-    f = weather.get_forecast(loc["lat"], loc["lon"], days=5)
-    if not f.get("days"):
-        raise ValueError("The forecast isn't available right now.")
-    rows = [{"title": f"{next((i for a, b, i in ICONS if a <= (w['code'] or 0) <= b), '🌡️')} {_day(d, '%A')}",
-             "text": f"{w['description'].capitalize()}, {w['precip_prob_pct'] or 0:.0f}% chance of rain, wind {w['wind_kph'] or 0:.0f} km/h",
-             "value": f"{w['temp_min_c']:.0f} to {w['temp_max_c']:.0f}°"} for d, w in f["days"].items()]
-    return _new("card", title="Weather", sub=loc.get("place_name", ""), rows=rows)
+    outlook, _trainer = sd._outlook()
+    if not outlook:
+        raise ValueError("The forecast isn't available right now. Check there's a location in Settings.")
+    tones = {"good": "green", "window": "amber", "grim": "red"}
+    rows = [{"title": f"{next((i for a, b, i in ICONS if a <= w['code'] <= b), '🌡️')} {_day(d, '%A')}", "tone": tones[w["state"]],
+             "text": w["text"], "value": f"{w['low']:.0f} to {w['high']:.0f}°" if w["low"] is not None else ""} for d, w in list(outlook.items())[:5]]
+    return _new("card", title="Riding weather", sub=(profile_store.load().get("location") or {}).get("place_name", ""), rows=rows,
+                note="Work days only count before and after work.")
 
 
 CARDS: dict[str, Callable[[str], dict]] = {

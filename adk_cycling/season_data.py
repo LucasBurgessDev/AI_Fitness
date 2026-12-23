@@ -12,6 +12,7 @@ import os
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import arrange
 import duathlon as du
 import race_ready
 import season_store
@@ -19,6 +20,7 @@ import season_store
 LOGGER = logging.getLogger(__name__)
 PROJECT_ID = os.environ.get("PROJECT_ID", "health-data-482722")
 FULL_DAY_KCAL = 1200
+COMMUTE_MIN = 30  # ASSUMPTION: each way, about 10 km
 
 
 def now_local() -> datetime:
@@ -165,35 +167,84 @@ def _weight_kg(stats: list[dict]) -> float:
     return float(profile_store.load().get("weight_kg") or 80)
 
 
+def _life(season: dict) -> dict[str, Any]:
+    """What they've told us about their weeks. The usual commuting days are a setting."""
+    import profile as profile_store
+    kept = season.get("week") or {}
+    return {"commute_days": profile_store.load().get("commute_days") or [], "days": kept.get("days") or {}, "set": kept.get("set") or {}}
+
+
+def _outlook() -> tuple[dict, bool]:
+    """The riding forecast, and whether there's a trainer to fall back on."""
+    import profile as profile_store
+    import weather
+    p = profile_store.load()
+    loc = p.get("location") or {}
+    off = lambda d: d.weekday() >= 5 or d in arrange.bank_holidays(d.year)
+    return weather.outlook(loc.get("lat"), loc.get("lon"), off, now_local()), arrange.has_trainer(p.get("equipment", ""))
+
+
+def _week_inputs() -> dict[str, Any]:
+    """Everything arrange.py needs, read once."""
+    today = today_local()
+    season = season_store.load()
+    acts, stats = load_activities(56), load_stats()
+    log = season["body_log"]
+    return {"today": today, "season": season, "acts": acts, "stats": stats, "plan": _plan().get("sessions") or [], "life": _life(season),
+            "ready": du.readiness(stats, log.get(today.isoformat()), log, today)}
+
+
+def _day_extras(days: list[dict], life: dict, outlook: dict) -> list[dict]:
+    """What's on around the training: dinners, and what the weather's doing."""
+    for d in days:
+        w, on = outlook.get(d["date"]), date.fromisoformat(d["date"])
+        d["event"] = arrange.event(on, life)
+        d["weather"] = {k: w[k] for k in ("state", "text", "code", "low", "high")} if w else None
+        for i in d["items"]:
+            if i["state"] == "commute" and w and (w["to_work"] or w["home"]):
+                when = "both ways" if w["to_work"] and w["home"] else "on the way in" if w["to_work"] else "on the way home"
+                i["weather"] = f"{(w['to_work'] or w['home']).capitalize()} likely {when}."
+    return days
+
+
 def get_today() -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
     today = today_local()
     iso = today.isoformat()
-    season = season_store.load()
-    races, log = season["races"], season["body_log"]
-    acts, stats, plan = load_activities(56), load_stats(), _plan()
-    window = du.season_window(today)
-    phase = du.phase_for(today, races, window)
-    ready = du.readiness(stats, log.get(iso), log, today)
-    week = du.fill_week(today, phase, plan.get("sessions") or [], acts, races, ready["can_run"])
-    long = race_ready.this_week(acts, races, today)
-    taken = {s["date"] for s in plan.get("sessions") or [] if s["session_type"] != "rest" and s.get("status") == "pending"}
-    if phase != "recover":
-        week["suggestions"] = race_ready.stretch(week["suggestions"], long, today, taken | du.rest_days_chosen(plan.get("sessions") or []) | {r["date"] for r in races})
+    with ThreadPoolExecutor(1) as pool:
+        forecast = pool.submit(_outlook)
+        x = _week_inputs()
+        try:
+            outlook, trainer = forecast.result()
+        except Exception as exc:
+            LOGGER.warning("Forecast skipped: %s", exc)
+            outlook, trainer = {}, False
+    races, log, life, ready = x["season"]["races"], x["season"]["body_log"], x["life"], x["ready"]
+    acts, stats, sessions = x["acts"], x["stats"], x["plan"]
+    this, after = arrange.build(today, sessions, acts, races, ready["can_run"], life)
+    phase = this["phase"]
+    show = lambda rows: arrange.with_weather(rows, outlook, today, trainer)
 
-    planned = [s for s in plan.get("sessions") or [] if s["date"] == iso and s["session_type"] != "rest"]
-    extras = [s for s in week["suggestions"] if s["date"] == iso]
+    work = du.commute_ids(acts, life["commute_days"])
     done = [a for a in acts if str(a["date"])[:10] == iso]
-    planned = du.adapt_sessions(planned, ready)
-    extras = du.adapt_sessions(extras, ready)
-    # Sessions already done keep counting towards the day's food.
-    fuel_sessions = planned + extras + (
-        [{"session_type": "done", "kind": du.sport(a["activity_type"]), "minutes": (a.get("duration_s") or 0) / 60,
-          "kcal": a.get("calories")}
-         for a in done] if not planned else [])
+    rode = [a for a in done if a.get("activity_id") in work]
+    planned = show(du.adapt_sessions([s for s in sessions if s["date"] == iso and s["session_type"] != "rest"], ready))
+    extras = show(du.adapt_sessions([s for s in this["suggestions"] if s["date"] == iso], ready))
+    # Sessions already done keep counting towards the day's food, and so does cycling to work.
+    as_done = lambda a: {"session_type": "commute" if a in rode else "done", "kind": du.sport(a["activity_type"]), "minutes": (a.get("duration_s") or 0) / 60, "kcal": a.get("calories")}
+    fuel_sessions = planned + extras + [as_done(a) for a in (rode if planned else done)]
+    if arrange.commutes(today, life) and len(rode) < 2 and (rode or now_local().hour < 12):
+        fuel_sessions.append({"session_type": "commute", "kind": "ride", "minutes": COMMUTE_MIN * (2 - len(rode))})
     kind = du.day_type(today, fuel_sessions, races)
     race = du.next_race(today, races)
     kg = _weight_kg(stats)
     weight = du.weight_path(stats, _target_weight_kg(), today)
+    on = arrange.event(today, life) or {}
+    riding = {d.isoformat() for i in range(14) if arrange.commutes(d := today + timedelta(days=i), life)}
+    monday = date.fromisoformat(after["monday"])
+    upcoming = show([s for s in sessions if s["session_type"] != "rest" and s["date"] > iso and s.get("status") == "pending"])
+    first = [s for s in upcoming if s["date"] == after["monday"]] + show([s for s in after["suggestions"] if s["date"] == after["monday"]])
+    settled = [s for s in sessions if s["date"] <= iso or s.get("status") != "pending"]
     return {
         "date": iso,
         "phase": {"key": phase, **du.PHASES[phase]},
@@ -204,19 +255,79 @@ def get_today() -> dict[str, Any]:
         "done": [{"title": a["title"], "sport": du.sport(a["activity_type"]),
                   "km": round((a.get("distance_m") or 0) / 1000, 1),
                   "minutes": round((a.get("duration_s") or 0) / 60)} for a in done],
-        "week": {**week, "days": du.week_days(today, plan.get("sessions") or [], acts, week["suggestions"],
-                                              planned + extras)},
-        "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight),
+        "week": {**this, "days": _day_extras(du.week_days(today, settled + upcoming, acts, show(this["suggestions"]), planned + extras, riding, work), life, outlook)},
+        "next_week": {**after, "days": _day_extras(du.week_days(monday, upcoming, [], show(after["suggestions"]), first, riding, work), life, outlook)},
+        "event": on or None,
+        "commute_days": life["commute_days"],
+        "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight, on["label"] if on.get("kind") == "big_meal" else ""),
         "weight": weight,
         "basics": du.health_basics(stats, acts, _optional_rows("food", "protein_g"),
                                    _optional_rows("evening_checkin", "alcohol_drinks"), kg, today),
         "next_race": {**race, "days": (date.fromisoformat(race["date"]) - today).days,
                       "rating": race_ready.rate(race, races, acts, stats, log, today)} if race else None,
-        "season_opens_in": max((window[0] - today).days, 0),
+        "season_opens_in": max((du.season_window(today)[0] - today).days, 0),
         "body": log.get(iso),
         "body_areas": du.BODY_AREAS,
-        "has_plan": bool(plan),
+        "has_plan": bool(sessions),
     }
+
+
+def get_week_plan() -> dict[str, Any]:
+    """Both weeks for the coach: every session as saved (before today's readiness or the
+    weather changes how it's shown), with the ids needed to move it."""
+    x = _week_inputs()
+    today, life = x["today"], x["life"]
+    outlook, trainer = _outlook()
+    weeks = arrange.build(today, x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], life)
+    todo = arrange.upcoming(today, x["plan"], weeks)
+    shown = {s["id"]: s for s in arrange.with_weather(todo, outlook, today, trainer)}
+    work = du.commute_ids(x["acts"], life["commute_days"])
+    races = {r["date"]: r["name"] for r in x["season"]["races"]}
+    days = []
+    for i in range((date.fromisoformat(weeks[-1]["monday"]) - today).days + 7):
+        d = today + timedelta(days=i)
+        iso, w = d.isoformat(), outlook.get(d.isoformat())
+        row: dict[str, Any] = {"date": iso, "day": f"{d:%A}", "week": "this" if iso < weeks[1]["monday"] else "next"}
+        row["sessions"] = [{"id": s["id"], "title": s["title"], "sport": arrange.kind_of(s), "minutes": arrange.mins_of(s) or None,
+                            "from": "app" if "kind" in s else "Garmin", **({"big": True} if arrange.is_big(s) else {}),
+                            **({"weather_note": shown[s["id"]]["note"]} if shown[s["id"]].get("weather") else {})} for s in todo if s["date"] == iso]
+        row |= {k: v for k, v in {"cycling_to_work": arrange.commutes(d, life), "event": arrange.event(d, life), "race": races.get(iso),
+                                  "bank_holiday": d in arrange.bank_holidays(d.year),
+                                  "riding_weather": f"{w['state']}: {w['text']}, {w['low']:.0f} to {w['high']:.0f}°" if w and w["low"] is not None else None}.items() if v}
+        days.append(row)
+    monday = arrange.monday_of(today).isoformat()
+    return {"today": today.isoformat(), "readiness": {k: x["ready"][k] for k in ("verdict", "headline", "can_run")},
+            "done_this_week": [{"date": str(a["date"])[:10], "title": a["title"], "sport": du.sport(a["activity_type"]), "minutes": round((a.get("duration_s") or 0) / 60),
+                                **({"commute": True} if a.get("activity_id") in work else {})} for a in x["acts"] if str(a["date"])[:10] >= monday],
+            "longest_safe_run_min": arrange.run_cap(x["acts"], today), "indoor_trainer": trainer,
+            "usual_commute_days": [["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"][i] for i in life["commute_days"] if i < 5],
+            "weeks_they_arranged": [w["monday"] for w in weeks if w["arranged"]], "days": days}
+
+
+def propose_week(changes: list[dict]) -> dict[str, Any]:
+    x = _week_inputs()
+    was = arrange.upcoming(x["today"], x["plan"], arrange.build(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"]))
+    return {**arrange.propose(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"], changes),
+            "base": arrange.fingerprint(was, x["life"]), "plan_was": x["plan"]}
+
+
+def save_week(changes: list[dict], base: str) -> None:
+    """Make the changes, but only to the week they were offered for."""
+    import plan_store
+    plan_store.invalidate_cache()
+    season_store.invalidate_cache()
+    new = propose_week(changes)
+    if new["base"] != base:
+        raise ValueError("Your week has changed since this was offered. Ask your coach again.")
+    old_plan = plan_store.load() if new["plan"] != new["plan_was"] else None
+    if old_plan:
+        plan_store.save({**old_plan, "sessions": new["plan"]})
+    try:
+        season_store.update(lambda data: data.update(week={k: new["life"][k] for k in ("days", "set")}))
+    except Exception:
+        if old_plan:  # both or neither
+            plan_store.save(old_plan)
+        raise
 
 
 def _logged(today: date) -> dict[str, bool]:

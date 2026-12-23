@@ -5,10 +5,11 @@ until it's tapped. What runs is the offer as it was saved, not what the page sen
 from __future__ import annotations
 
 import logging
-from datetime import date, time
+from datetime import date, time, timedelta
 from typing import Any
 from uuid import uuid4
 
+import arrange
 import duathlon as du
 
 LOGGER = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ def _plan_session(session_id: str = "", day: str = "") -> dict:
         raise ValueError("There's no active training plan.")
     found = [s for s in plan["sessions"] if (s["id"] == session_id if session_id else s["date"] == day and (s["session_type"] != "rest" or s.get("adjusted")))]
     if not found:
-        raise ValueError("That isn't in the training plan. Suggestions from this app can't be changed; only plan sessions can.")
+        raise ValueError("That isn't a Garmin session, so it can't be ticked off by hand. The app's own sessions tick themselves off when the watch syncs.")
     if len(found) > 1:
         raise ValueError("More than one session that day. Pass session_id: " + "; ".join(f"{s['title']} = {s['id']}" for s in found))
     return found[0]
@@ -39,22 +40,33 @@ def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: s
     day, start = date.fromisoformat(day).isoformat(), time.fromisoformat(start_time).strftime("%H:%M")
     if not 5 <= int(minutes) <= 720:
         raise ValueError("minutes must be between 5 and 720.")
+    if session_id.startswith(("app-", "you-")):
+        session_id = ""  # only Garmin sessions keep a link to their event
     if session_id:
         _plan_session(session_id)
     return _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min", "Add to calendar",
                   {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id})
 
 
-def offer_session_change(day: str, title: str = "", minutes: int = 0, note: str = "", session_id: str = "") -> dict:
-    s = _plan_session(session_id, day)
-    if not title and not minutes:
-        raise ValueError("Give a new title or new minutes.")
-    was = s["title"] + (f", {s['target_duration_min']} min" if s.get("target_duration_min") else "")
-    if title.lower().startswith("rest"):
-        return _offer("session_change", "Rest day", f"{_nice(s['date'])}. Instead of: {was}", "Make it a rest day",
-                      {"day": s["date"], "title": "Rest day", "minutes": 0, "note": note, "session_id": s["id"]})
-    new = (title or s["title"]) + (f", {int(minutes or s.get('target_duration_min') or 0)} min" if minutes or s.get("target_duration_min") else "")
-    return _offer("session_change", new, f"{_nice(s['date'])}. Instead of: {was}", "Change it", {"day": s["date"], "title": title, "minutes": int(minutes), "note": note, "session_id": s["id"]})
+def offer_week_changes(summary: str, changes: list[dict]) -> dict:
+    """The card shows what the week becomes. Tapping makes exactly these changes, or
+    nothing if the week has moved on since."""
+    import season_data
+    new = season_data.propose_week(changes)
+    if not new["diff"] and not any(c.get("action") == "reset" for c in changes):
+        raise ValueError("That wouldn't change anything.")
+    card = _offer("week", summary[:90], "", "Change my week", {"changes": changes, "base": new["base"]})
+    mondays = {arrange.monday_of(du._d(r["date"])).isoformat() for r in new["diff"]}
+    here = [w for w in new["weeks"] if w["monday"] in mondays]
+    if len(here) == 1:
+        first = du._d(here[0]["monday"])
+        days = [first + timedelta(days=i) for i in range(7)]
+        card["days"] = [{"label": f"{d:%a}", "today": d == season_data.today_local(), "past": d < season_data.today_local(),
+                         "items": [{"sport": arrange.kind_of(s), "state": "planned", "title": s["title"]} for s in new["sessions"] if s["date"] == d.isoformat()]} for d in days]
+    card["rows"] = [{k: r[k] for k in ("title", "text", "value", "sport")} for r in new["diff"]][:10]
+    card["warnings"] = new["warnings"][:3]
+    card["note"] = " ".join(dict.fromkeys(new["notes"]))
+    return card
 
 
 def offer_session_done(session_id: str, note: str = "") -> dict:
@@ -98,7 +110,11 @@ def run(email: str, action: dict) -> str:
             except Exception as exc:  # the event exists, so don't report a failure
                 LOGGER.warning("Could not link the calendar event: %s", exc)
         return "Added to your calendar"
-    if kind == "session_change":
+    if kind == "week":
+        import season_data
+        season_data.save_week(a["changes"], a["base"])
+        return "Your week is updated"
+    if kind == "session_change":  # offers from before offer_week_changes existed
         import agent
         said = agent.adjust_session(a["day"], a["title"], a["minutes"], a["note"], a["session_id"])
         if not said.startswith("Updated"):

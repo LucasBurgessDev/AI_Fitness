@@ -76,6 +76,7 @@
   .plot { position: relative; height: 200px; margin-top: 0.9rem; }
   .span { display: flex; gap: 0.25rem; margin-top: 0.7rem; } .span button { flex: 1; min-height: 36px; background: none; border: 0; border-radius: 9px; color: var(--text-muted); font: 500 0.8rem 'Inter', sans-serif; cursor: pointer; } .span button[aria-pressed=true] { background: var(--surface-2); color: var(--text); } .span button:disabled { opacity: 0.5; }
   .offer { border-color: var(--accent); } .offer .go { display: flex; gap: 0.5rem; margin-top: 0.85rem; align-items: center; flex-wrap: wrap; } .offer .yes { background: var(--accent); color: var(--ground); border: 0; border-radius: 11px; padding: 0 1.1rem; min-height: 44px; font: 600 0.9rem 'Inter', sans-serif; cursor: pointer; } .offer .no { background: none; border: 0; color: var(--text-muted); min-height: 44px; padding: 0 0.7rem; font: 500 0.88rem 'Inter', sans-serif; cursor: pointer; } .offer button:disabled { opacity: 0.45; cursor: default; }
+  .offer .warn { margin-top: 0.6rem; font-size: 0.86rem; line-height: 1.45; padding-left: 0.7rem; border-left: 3px solid var(--amber); } .offer .warn + .dim, .offer .cd-rows + .dim { margin-top: 0.6rem; }
   .offer.over { border-color: var(--border); } .offer .said { margin-top: 0.6rem; font-size: 0.88rem; color: var(--text-muted); } .offer .said.ok { color: var(--green); font-weight: 600; }
   .next { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.9rem; } .next button { background: none; border: 1px solid var(--border); border-radius: 20px; color: var(--text); font: 0.87rem/1.35 'Inter', sans-serif; padding: 0.55rem 0.95rem; min-height: 40px; text-align: left; cursor: pointer; } .next button:hover { border-color: var(--accent); }
 
@@ -199,6 +200,8 @@
   const num = (v, dp) => Number(v).toLocaleString('en-GB', {minimumFractionDigits: 0, maximumFractionDigits: dp});
   const tone = t => t ? ' t-' + t : '';
   const link = l => l && /^\/(?!\/)/.test(l.href) ? `<a href="${esc(l.href)}">${esc(l.text)} ›</a>` : '';
+  const weekHtml = c => Array.isArray(c.days) ? `<div class="wk">${c.days.map(d => `<div class="${d.today ? 'on' : ''}">${esc(d.label)}${d.items.map(i => `<i class="s-${esc(i.sport)} ${esc(i.state)}" role="img" aria-label="${esc(i.title)}, ${esc(i.state)}"></i>`).join('')}</div>`).join('')}</div>` : '';
+  const rowsHtml = c => c.rows ? `<div class="cd-rows">${c.rows.map(r => { const a = r.href && /^\/(?!\/)/.test(r.href); return `<${a ? `a href="${esc(r.href)}"` : 'div'} class="cd-row${tone(r.tone)}${r.sport ? ' s-' + esc(r.sport) : ''}">${r.tone || r.sport ? '<i></i>' : ''}<div>${esc(r.title)}${r.done ? ' ✓' : ''}${r.text ? `<small>${esc(r.text)}</small>` : ''}</div>${r.value ? `<span>${esc(r.value)}</span>` : ''}</${a ? 'a' : 'div'}>`; }).join('')}</div>` : '';
   function cardHtml(c) {
     const size = (c.segments || []).reduce((s, x) => s + x.size, 0), segc = x => x.zone ? 'z' + x.zone : x.stage ? 'n' + x.stage : 's-' + x.sport;
     return `<div class="cd-head"><div><h3>${esc(c.title)}</h3>${c.sub ? `<p class="dim">${esc(c.sub)}</p>` : ''}</div>${c.badge ? `<span class="pill${tone(c.badge.tone)}">${esc(c.badge.text)}</span>` : ''}</div>
@@ -206,8 +209,8 @@
       ${c.facts ? `<div class="facts">${c.facts.map(f => `<div class="${tone(f.tone)}"><span>${esc(f.label)}</span><b>${esc(f.value)}</b><span>${esc(f.note)}</span></div>`).join('')}</div>` : ''}
       ${c.segments ? `<div class="seg">${c.segments.map(x => `<i class="${segc(x)}" style="flex:${x.size / size} 1 0"></i>`).join('')}</div><div class="segkey">${c.segments.map(x => `<span class="${segc(x)}"><i></i>${esc(x.label)} <b>${esc(x.value)}</b></span>`).join('')}</div>` : ''}
       ${(c.meters || []).map(m => `<div class="meter"><div><span>${esc(m.label)}</span><b>${num(m.have)} of ${num(m.need)}${esc(m.unit)}</b></div><u><i style="width:${Math.min(100, m.have / m.need * 100)}%"></i></u></div>`).join('')}
-      ${c.days ? `<div class="wk">${c.days.map(d => `<div class="${d.today ? 'on' : ''}">${esc(d.label)}${d.items.map(i => `<i class="s-${esc(i.sport)} ${esc(i.state)}" role="img" aria-label="${esc(i.title)}, ${esc(i.state)}"></i>`).join('')}</div>`).join('')}</div>` : ''}
-      ${c.rows ? `<div class="cd-rows">${c.rows.map(r => { const a = r.href && /^\/(?!\/)/.test(r.href); return `<${a ? `a href="${esc(r.href)}"` : 'div'} class="cd-row${tone(r.tone)}${r.sport ? ' s-' + esc(r.sport) : ''}">${r.tone || r.sport ? '<i></i>' : ''}<div>${esc(r.title)}${r.done ? ' ✓' : ''}${r.text ? `<small>${esc(r.text)}</small>` : ''}</div>${r.value ? `<span>${esc(r.value)}</span>` : ''}</${a ? 'a' : 'div'}>`; }).join('')}</div>` : ''}
+      ${weekHtml(c)}
+      ${rowsHtml(c)}
       ${c.note || c.link ? `<div class="cd-foot">${c.note ? `<span class="dim">${esc(c.note)}</span>` : ''}${link(c.link)}</div>` : ''}`;
   }
   const SPANS = [[14, '2 weeks'], [30, '1 month'], [90, '3 months'], [365, 'Year']];
@@ -240,7 +243,7 @@
   }
   function drawOffer(box, c, ready) {
     box.className = 'cd offer' + (c.state === 'open' ? '' : ' over');
-    box.innerHTML = `<h3>${esc(c.title)}</h3><p class="dim">${esc(c.detail)}</p>${c.state === 'open' ? `<div class="go"><button class="yes" ${ready ? '' : 'disabled'}>${esc(c.button)}</button><button class="no" ${ready ? '' : 'disabled'}>No thanks</button></div><p class="said" role="status" hidden></p>`
+    box.innerHTML = `<h3>${esc(c.title)}</h3>${c.detail ? `<p class="dim">${esc(c.detail)}</p>` : ''}${weekHtml(c)}${rowsHtml(c)}${(c.warnings || []).map(w => `<p class="warn">${esc(w)}</p>`).join('')}${c.note ? `<p class="dim">${esc(c.note)}</p>` : ''}${c.state === 'open' ? `<div class="go"><button class="yes" ${ready ? '' : 'disabled'}>${esc(c.button)}</button><button class="no" ${ready ? '' : 'disabled'}>No thanks</button></div><p class="said" role="status" hidden></p>`
       : `<p class="said${c.state === 'done' ? ' ok' : ''}" role="status">${c.state === 'done' ? '✓ ' + esc(c.result) : 'Not done'}</p>`}`;
     if (c.state !== 'open') return;
     const act = async dismiss => {
@@ -299,12 +302,12 @@
   }
 
   const STEPS = {
-    query_garmin_data: 'Looking through your Garmin data', show_chart: 'Drawing your chart', show_card: 'Pulling that up', offer_calendar_event: 'Finding a slot', offer_session_change: 'Working out the change', offer_session_done: 'Finding the session', offer_food_log: 'Adding up the plate', offer_sore_spot_log: 'Noting that down',
+    query_garmin_data: 'Looking through your Garmin data', show_chart: 'Drawing your chart', show_card: 'Pulling that up', offer_calendar_event: 'Finding a slot', offer_week_changes: 'Rearranging your week', get_week_plan: 'Looking at your next two weeks', offer_session_change: 'Working out the change', offer_session_done: 'Finding the session', offer_food_log: 'Adding up the plate', offer_sore_spot_log: 'Noting that down',
     get_week_review: 'Looking back at your week', get_sleep_patterns: 'Looking for patterns in your sleep', get_check_ins: 'Reading your check-ins', get_recent_activities: 'Looking at your recent sessions', get_recent_stats: 'Reading your last few days',
     get_intraday_stats: "Checking today's numbers", get_training_load: 'Adding up your training', get_weekly_summary: 'Adding up your weeks', get_body_composition_trend: 'Checking your weight trend',
     list_calendar_events: 'Checking your calendar', delete_calendar_event: 'Removing it from your calendar',
     get_coaching_log: 'Remembering what we said before', get_daily_readiness: 'Checking how ready you are today', get_race_season: 'Looking at your race season', get_training_plan: 'Opening your training plan',
-    get_plan_progress: 'Checking your plan progress', suggest_next_session: 'Choosing your next session', get_weather_forecast: 'Checking the weather', create_training_plan: 'Building your plan',
+    get_plan_progress: 'Checking your plan progress', get_weather_forecast: 'Checking the weather', create_training_plan: 'Building your plan',
   };
 
   async function send(text, retry) {
@@ -409,9 +412,9 @@
 
   // ── Start screen: suggestions fit the page they came from and the day they're having ──
   const ASKS = {
-    goals: ["How's my week going?", 'Am I on track for my races?', 'Is my weight coming down?', 'Plan the rest of my week'],
+    goals: ["How's my week going?", 'Am I on track for my races?', 'Is my weight coming down?', 'Plan my week around my diary'],
     checkin: ['What should I do today, given how I feel?', 'How did I sleep last night?', 'Make today easier', 'What should tomorrow look like?'],
-    training: ['What should I do today?', 'How did my last session go?', "How's my running building up?", 'Plan the rest of my week'],
+    training: ['What should I do today?', 'Plan my week around my diary', 'Swap my long ride to the other weekend day', "I've got a big dinner coming up"],
     race: ['Will I be ready for my next race?', 'Show me the build-up to race day', 'What should I eat during a long race?', "What's holding me back most?"],
     food: ['How much have I got left to eat today?', 'Give me three easy high-protein dinners', "What should I eat around today's training?", 'How do my calories compare with what I burn?'],
     health: ['How have I been sleeping lately?', "What's affecting my sleep?", 'Is my resting heart rate improving?', 'Is my weight moving the right way?'],

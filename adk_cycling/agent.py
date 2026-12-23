@@ -457,39 +457,6 @@ def get_plan_progress() -> str:
     return "\n".join(lines)
 
 
-def suggest_next_session() -> str:
-    """Return today's (or the next upcoming) planned session, adjusted for weather
-    forecast and available equipment.
-
-    Always call this instead of inventing a session yourself when the user asks "what
-    should I do today/next" and a plan is active. Before confirming an outdoor session,
-    also check recent recovery signals (get_recent_stats/get_training_load) and suggest
-    easing off if they look off, and — using your own knowledge of the area, not a tool —
-    suggest a specific route matching the session's distance/duration from the user's
-    saved location.
-
-    Returns:
-        The recommended session with any weather/equipment adjustment explained in
-        plain language, or "No active training plan." if none exists.
-    """
-    import plan_progress
-
-    p = profile_store.load()
-    result = plan_progress.suggest_next_session(p.get("equipment", ""), p.get("location") or {})
-    if not result.get("active"):
-        return "No active training plan."
-    if result.get("session") is None:
-        return result.get("note", "No upcoming sessions in the plan.")
-
-    session = result.get("adjusted_session") or result["session"]
-    dur = f" — about {session['target_duration_min']} minutes" if session.get("target_duration_min") else ""
-    lines = [f"{session['title']}{dur}. {session['description']}"]
-    if result.get("swapped") and session.get("note"):
-        lines.append(f"Adjusted: {session['note']}")
-    lines.append(f"(session id: {session['id']})")
-    return "\n".join(lines)
-
-
 def get_weather_forecast(days: int = 3) -> str:
     """Fetch a short-range weather forecast for the user's saved location.
 
@@ -528,10 +495,10 @@ def mark_session_complete(session_id: str, note: str = "") -> str:
     """Mark a specific planned session as completed. Only call this after the user
     explicitly confirms they did it (or wants to log it done).
 
-    Use get_training_plan or suggest_next_session first to find the session_id.
+    Use get_training_plan first to find the session_id.
 
     Args:
-        session_id: From get_training_plan/suggest_next_session output.
+        session_id: From get_training_plan output.
         note: Optional note, e.g. "felt great" or "cut it short, tired".
 
     Returns:
@@ -663,7 +630,7 @@ _CREATE_PLAN_TOOL_NOTE = (
     "target date, harder/easier goal, switching discipline) — there's no separate edit "
     "tool for that, just call this again with the updated goal. It fully replaces the "
     "existing plan (re-baselined from current fitness) and all its other sessions, so "
-    "don't reach for it just to move one session around — use `offer_session_change` for that. "
+    "don't reach for it just to move one session around — use `offer_week_changes` for that. "
     "If a plan is already active, call `get_training_plan()` or `get_plan_progress()` "
     "first, mention where they left off, and confirm they actually want to replace it."
 )
@@ -691,7 +658,11 @@ def _build_instruction(p: dict) -> str:
     else:
         weekly_cycling_km_target = "not set — ask the user if it comes up, or suggest setting one in Settings"
 
+    names = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
+    commute_days = " and ".join(names[i] for i in p.get("commute_days") or [] if i < 5) or "no set days"
+
     return template.format(
+        commute_days=commute_days,
         stats_date=p.get("stats_date", ""),
         ftp=p.get("ftp", ""),
         weight_kg=p.get("weight_kg", ""),
@@ -950,7 +921,6 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         FunctionTool(func=get_race_season),
         FunctionTool(func=get_training_plan),
         FunctionTool(func=get_plan_progress),
-        FunctionTool(func=suggest_next_session),
         FunctionTool(func=get_weather_forecast),
         *(FunctionTool(func=f) for f in coach_tools.ALL),
     ]

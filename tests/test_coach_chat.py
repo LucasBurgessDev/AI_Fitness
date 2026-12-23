@@ -33,26 +33,8 @@ def test_the_word_next_in_an_answer_is_left_alone():
     assert agent._split_next(said) == (said, [])
 
 
-def test_an_offer_changes_nothing_until_it_is_run(plan):
-    offer = ca.offer_session_change("2026-12-23", minutes=40)
-    assert (offer["title"], offer["state"]) == ("Steady ride, 40 min", "open")
-    assert plan["sessions"][0]["target_duration_min"] == 92
-    assert ca.run("me@example.com", offer) == "Plan changed"
-    assert plan["sessions"][0]["target_duration_min"] == 40
-
-
-def test_a_rest_day_has_no_length_and_can_be_undone(plan):
-    offer = ca.offer_session_change("2026-12-23", "Rest day", 92)
-    assert offer["title"] == "Rest day"
-    ca.run("me@example.com", offer)
-    s = plan["sessions"][0]
-    assert (s["session_type"], s["target_duration_min"], s["adjusted"]) == ("rest", None, True)
-    ca.run("me@example.com", ca.offer_session_change("2026-12-23", "Easy spin", 30))
-    assert (plan["sessions"][0]["session_type"], plan["sessions"][0]["target_duration_min"]) == ("custom", 30)
-
-
 def test_offers_that_cannot_work_say_why(plan):
-    for bad in (lambda: ca.offer_session_change("2026-12-25", minutes=30), lambda: ca.offer_calendar("Run", "2026-12-26", "9 o'clock", 30),
+    for bad in (lambda: ca.offer_session_done("app-2026-12-25-run"), lambda: ca.offer_calendar("Run", "2026-12-26", "9 o'clock", 30),
                 lambda: ca.offer_sore_spot("elbow", 5), lambda: ca.offer_food("Air", 0, 0)):
         with pytest.raises(ValueError):
             bad()

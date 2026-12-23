@@ -13,6 +13,9 @@
   .amount { display: flex; align-items: center; gap: 0.4rem; } .amount i { font-style: normal; font-size: 0.8rem; color: var(--text-muted); min-width: 1.9rem; }
   .amount input { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem; font: 0.9rem 'JetBrains Mono', monospace; } .amount input[type=number] { width: 5.4rem; text-align: right; appearance: textfield; }
   .amount input::-webkit-inner-spin-button { appearance: none; } .opt:has(.sw:not(:checked)) .amount { opacity: 0.45; }
+  .days { border: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4rem; margin-bottom: 1rem; } .days legend { font-size: 0.82rem; color: var(--text-muted); margin-bottom: 0.4rem; } .days small { grid-column: 1 / -1; color: var(--text-muted); font-size: 0.78rem; }
+  .days label { position: relative; } .days input[type=checkbox] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; } .days span { display: grid; place-items: center; min-height: 44px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-size: 0.88rem; }
+  .days input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--ground); font-weight: 600; } .days input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .sw { appearance: none; flex: none; width: 42px; height: 25px; border-radius: 13px; background: var(--surface-2); border: 1px solid var(--border); position: relative; cursor: pointer; transition: background 0.15s; }
   .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 19px; height: 19px; border-radius: 50%; background: var(--text-muted); transition: transform 0.15s; } .sw:checked { background: var(--accent); border-color: var(--accent); } .sw:checked::after { transform: translateX(17px); background: var(--ground); }
   .sw:focus-visible, .menu a:focus-visible, .amount input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -85,6 +88,9 @@
         <label class="field">Cycling power (watts)<input type="number" inputmode="numeric" name="ftp" data-stat min="50" max="600" step="1" value="{{ num(profile.ftp) }}" required><small>Called FTP in Garmin and Zwift</small></label>
       </div>
       <label class="field">Where you live<input type="text" name="location_place" value="{{ (profile.location or {}).get('place_name', '') }}" placeholder="Putney, London"><small>Used to check the weather for outdoor sessions</small></label>
+      <fieldset class="days"><legend>Days you usually cycle to work</legend><input type="hidden" name="commute_shown" value="true">
+        {% for d in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] %}<label><input type="checkbox" name="commute_{{ loop.index0 }}" value="true" {% if loop.index0 in (profile.commute_days or []) %}checked{% endif %}><span>{{ d }}</span></label>{% endfor %}
+        <small>Training is planned around these. Tell your coach when a week is different.</small></fieldset>
       <input type="hidden" name="stats_date" value="{{ profile.stats_date }}"><p class="sub">Numbers last updated <span id="stats-date">{{ profile.stats_date }}</span>.</p>
     </section>
 

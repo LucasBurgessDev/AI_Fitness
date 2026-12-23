@@ -10,6 +10,8 @@ import json
 import logging
 from typing import Any, Callable
 
+from pydantic import BaseModel, Field
+
 import coach_actions
 import coach_cards
 
@@ -83,30 +85,54 @@ async def offer_calendar_event(title: str, date: str, start_time: str, minutes: 
         start_time: HH:MM, 24-hour
         minutes: How long.
         notes: Optional.
-        session_id: The plan session's id, if it's one from get_training_plan.
+        session_id: The plan session's id, from get_week_plan, if it's one of those.
     """
     return await _card(OFFERED, coach_actions.offer_calendar, title, date, start_time, minutes, notes, session_id)
 
 
-async def offer_session_change(date: str, title: str = "", minutes: int = 0, note: str = "", session_id: str = "") -> dict:
-    """Offer to change one day's session in the training plan: a new title, a new length
-    or both. The user taps a button to confirm. Once per session.
+class Change(BaseModel):
+    """One change to the week."""
+    action: str = Field(description="move, change, remove, add, event, commute, no_commute or reset")
+    session_id: str = Field(default="", description="For move, change and remove: the id from get_week_plan")
+    date: str = Field(default="", description="YYYY-MM-DD. Where a session moves to, or the day the change is about. Not needed for change and remove")
+    minutes: int = Field(default=0, description="New length for move, change or add. 0 keeps it as it is")
+    title: str = Field(default="", description="A new name for a session, or the name of an event such as 'Dinner out'")
+    sport: str = Field(default="", description="For add: run, ride, strength or brick")
+    where: str = Field(default="", description="For rides: indoors or outside, when they have said which they want")
+    event: str = Field(default="", description="For event: big_meal, late_night, busy (no time to train), away (no training or commuting), other, or none to clear it")
+
+
+async def get_week_plan() -> str:
+    """The rest of this week and all of next week, day by day: every session with its id,
+    cycling to work, dinners and other plans, and whether the weather suits riding. Call it
+    before saying what's coming up and before offer_week_changes."""
+    import season_data
+    return await _read(season_data.get_week_plan)
+
+
+async def offer_week_changes(summary: str, changes: list[Change]) -> dict:
+    """Offer to rearrange training: move, lengthen, shorten, add or remove sessions, and
+    note dinners, late nights and days they are or aren't cycling to work. Works on every
+    session, Garmin's and the app's. The user sees the new week and taps to confirm. Put
+    everything that belongs together in one call. To swap two sessions, move both.
 
     Args:
-        date: YYYY-MM-DD, the day of the session.
-        title: New plain title, or empty to keep it. "Rest day" takes the session out.
-        minutes: New length, or 0 to keep it.
-        note: Why, in a few words.
-        session_id: Only needed when the day has more than one session.
+        summary: What changes, under 60 characters, e.g. "Long ride on Sunday instead".
+        changes: One or more changes. reset gives a week back to the app to plan.
     """
-    return await _card(OFFERED, coach_actions.offer_session_change, date, title, minutes, note, session_id)
+    rows = [c.model_dump() if isinstance(c, BaseModel) else dict(c) for c in changes]
+    r = await _card(OFFERED, coach_actions.offer_week_changes, summary, [{k: v for k, v in c.items() if v} for c in rows])
+    if r.get("card", {}).get("warnings"):
+        r["note"] += " The card also shows these warnings. If one matters, suggest a better way: " + " ".join(r["card"]["warnings"])
+    return r
 
 
 async def offer_session_done(session_id: str, note: str = "") -> dict:
-    """Offer to mark a plan session as done, when the user says they did it.
+    """Offer to mark a Garmin session as done, when the user says they did it. The app's own
+    sessions tick themselves off when the watch syncs.
 
     Args:
-        session_id: From get_training_plan.
+        session_id: From get_week_plan.
         note: Optional, e.g. "felt great".
     """
     return await _card(OFFERED, coach_actions.offer_session_done, session_id, note)
@@ -169,5 +195,5 @@ async def get_check_ins(days: int = 14) -> str:
     return await _read(rows)
 
 
-ALL = [show_chart, show_card, offer_calendar_event, offer_session_change, offer_session_done, offer_food_log,
+ALL = [show_chart, show_card, offer_calendar_event, get_week_plan, offer_week_changes, offer_session_done, offer_food_log,
        offer_sore_spot_log, get_week_review, get_sleep_patterns, get_check_ins]

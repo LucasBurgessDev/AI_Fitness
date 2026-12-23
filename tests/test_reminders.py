@@ -40,9 +40,8 @@ def test_words_come_from_the_day():
     assert r.evening(day(), log(evening=True))[2] == "/calories"
 
 
-def test_weather_only_for_rides():
-    assert "indoors" in r.training(day(sessions=[{**RUN, "sport": "ride"}]), log(), "Moved indoors: rain")[1]
-    assert "indoors" not in r.training(day(sessions=[RUN]), log(), "Moved indoors: rain")[1]
+def test_the_sessions_weather_note_is_in_the_reminder():
+    assert "indoors" in r.training(day(sessions=[{**RUN, "sport": "ride", "note": "Wet most of the day, so do this indoors."}]), log())[1]
 
 
 def test_each_reminder_is_claimed_once(monkeypatch):
