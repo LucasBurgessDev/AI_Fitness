@@ -76,6 +76,19 @@ def drop_double_recordings(activities: list[dict]) -> list[dict]:
     return sorted(kept, key=lambda x: str(x.get("start_time_local") or x.get("date")))
 
 
+def commute_ids(activities: list[dict], usual: list[int]) -> set:
+    """Rides that were the way to work or home: short, outdoors, on a weekday at commuting
+    time, and either on a usual commuting day or one of a pair."""
+    found: dict[str, list[dict]] = {}
+    for a in activities:
+        at = _start(a)
+        if (at and at.weekday() < 5 and (5 <= at.hour < 10 or 15 <= at.hour < 21) and sport(a.get("activity_type")) == "ride"
+                and a.get("activity_type") not in INDOOR_RIDE_TYPES and (a.get("distance_m") or 0) <= 16000 and (a.get("duration_s") or 0) <= 3900):
+            found.setdefault(str(a["date"])[:10], []).append(a)
+    return {a.get("activity_id") for iso, rides in found.items() for a in rides
+            if _d(iso).weekday() in usual or {_start(r).hour < 12 for r in rides} == {True, False}}
+
+
 # ── Season shape ─────────────────────────────────────────────────────────────
 
 PHASES: dict[str, dict[str, Any]] = {
@@ -467,7 +480,7 @@ def body_facts(stats: list[dict], today: date, evening: bool = False) -> list[di
         add("Sleep", f"{slept:.1f} h", f"usual {u:.1f}" if u else "", slept < SLEEP_EASE_H, slept < 6.5)
     if now:
         # Running down during the day is normal, so the colour follows the overnight charge.
-        add("Battery", f"{now:.0f}", f"from {high:.0f}" if high else "",
+        add("Battery", f"{now:.0f}", f"from {high:.0f}" if high and high > now else "on waking" if high else "",
             bool(slept and high and high < CHARGE_EASE), bool(slept and high and high < 60))
     hrv = hrv_vs_usual(latest, history)
     if hrv:
@@ -623,18 +636,33 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
     return out
 
 
+def rest_days_chosen(plan_sessions: list[dict]) -> set[str]:
+    """Days the user turned into rest. Nothing is suggested on them."""
+    return {s["date"] for s in plan_sessions if s.get("session_type") == "rest" and s.get("adjusted")}
+
+
 def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: list[dict],
-              races: list[dict], can_run: bool = True) -> dict:
+              races: list[dict], can_run: bool = True, commute: set[str] = frozenset(),
+              blocked: set[str] = frozenset(), work_rides: set = frozenset()) -> dict:
     """Garmin Coach covers one sport. Work out what this week still needs and place
     it on free days. Suggestions are always easy sessions: the Garmin plan owns the
-    hard ones. At least one day of the week stays empty."""
+    hard ones. At least one day of the week stays empty.
+
+    commute: days they cycle to work. All of a week's commuting counts as one ride, so it
+    never replaces the proper one, and a run can still go on the same day. blocked: days
+    with no time to train. work_rides: ids of recorded commutes."""
     monday = today - timedelta(days=today.weekday())
     days = [monday + timedelta(days=i) for i in range(7)]
     week = {d.isoformat() for d in days}
-    done_acts = [a for a in activities if str(a["date"])[:10] in week]
+    week_acts = [a for a in activities if str(a["date"])[:10] in week]
+    done_acts = [a for a in week_acts if a.get("activity_id") not in work_rides]
+    to_work = {d for d in commute if d in week and d >= today.isoformat()}
+    commuted = len(done_acts) < len(week_acts)
     done = {k: sum(1 for a in done_acts if sport(a["activity_type"]) == k) for k in ("run", "ride", "strength")}
+    done["ride"] += commuted
     done["brick"] = len(find_bricks(done_acts))
     trained = {str(a["date"])[:10] for a in done_acts}
+    moved = {str(a["date"])[:10] for a in week_acts}
     planned = [s for s in plan_sessions if s["date"] in week and s["date"] >= today.isoformat()
                and s.get("status") == "pending" and s.get("session_type") != "rest"]
     race_days = {r["date"] for r in races}
@@ -648,15 +676,22 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
     run_days |= {s["date"] for s in planned if session_sport(s) == "run"} | race_days
 
     hard_days = {s["date"] for s in planned if s["session_type"] in HARD_SESSIONS} | race_days
-    busy = {s["date"] for s in planned} | trained | race_days
+    chosen_rest = (rest_days_chosen(plan_sessions) | set(blocked)) & week
+    busy = {s["date"] for s in planned} | trained | race_days | chosen_rest
     left = {k: targets[k] - done[k] - sum(1 for s in planned if session_sport(s) == k)
             for k in ("run", "ride", "strength")}
+    left["ride"] -= bool(to_work) and not commuted
+    long_ride = any(sport(a["activity_type"]) == "ride" and (a.get("duration_s") or 0) >= 4500 for a in done_acts) or any(
+        session_sport(s) == "ride" and ((s.get("target_duration_min") or 0) >= 75 or s["session_type"] in HARD_SESSIONS) for s in planned)
+    if (to_work or commuted) and targets["ride"] >= 2 and not long_ride:
+        left["ride"] = max(left["ride"], 1)  # there's always room for one proper ride
     left["brick"] = targets["brick"] - done["brick"]
 
     free = [d for d in days if d >= today and d.isoformat() not in busy]
     # Leave a rest day unless one has already gone by.
-    if not any(d < today and d.isoformat() not in trained for d in days) and free:
-        rest = next((d for d in free if (d + timedelta(days=1)).isoformat() in hard_days), free[0])
+    could_rest = [d for d in free if d.isoformat() not in to_work]
+    if not chosen_rest and not any(d < today and d.isoformat() not in moved for d in days) and could_rest:
+        rest = next((d for d in could_rest if (d + timedelta(days=1)).isoformat() in hard_days), could_rest[0])
         free.remove(rest)
 
     out: list[dict] = []
@@ -674,7 +709,7 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
             out[-1].update(title="Run off the bike", minutes=15,
                            how=f"Straight after “{ride['title']}”: 15 min easy running.")
         else:
-            weekend = [d for d in free if d.weekday() >= 5] or free
+            weekend = [d for d in free if d.weekday() >= 5] or [d for d in free if d.isoformat() not in to_work]
             if weekend:
                 place("brick", weekend[0])
                 run_days.add(weekend[0].isoformat())
@@ -689,9 +724,13 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
             if use == "run":  # never on back-to-back days
                 options = [d for d in free if not any(
                     (d + timedelta(days=o)).isoformat() in run_days for o in (-1, 1))]
-                if not options:
-                    break
-            day = min(options, key=lambda d: (sum((d + timedelta(days=o)).isoformat() in hard_days for o in (-1, 1)), d))
+            else:
+                options = [d for d in free if d.isoformat() not in to_work]
+            if not options:
+                break
+            # With a commute in the week the one proper ride is the long one: weekends first.
+            day = min(options, key=lambda d: (d.isoformat() in to_work, use == "ride" and bool(to_work or commuted) and d.weekday() < 5,
+                                              sum((d + timedelta(days=o)).isoformat() in hard_days for o in (-1, 1)), d))
             place(use, day)
             if use == "run":
                 run_days.add(day.isoformat())
@@ -704,7 +743,7 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
             break
         if day == today and not can_run:
             continue
-        if iso in race_days or (day + timedelta(days=1)).isoformat() in hard_days:
+        if iso in race_days | chosen_rest or (day + timedelta(days=1)).isoformat() in hard_days:
             continue
         if any(x["kind"] == "strength" and abs((_d(x["date"]) - day).days) < 2 for x in out):
             continue
@@ -714,9 +753,10 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
 
 
 def week_days(today: date, plan_sessions: list[dict], activities: list[dict], suggestions: list[dict],
-              today_sessions: list[dict]) -> list[dict]:
+              today_sessions: list[dict], commute: set[str] = frozenset(), work_rides: set = frozenset()) -> list[dict]:
     """Monday to Sunday as one list: what happened, what's planned and what the app
-    suggests adding. today_sessions is today's list after the verdict adjusted it."""
+    suggests adding. today_sessions is today's list after the verdict adjusted it.
+    commute: days with cycling to work still to come."""
     monday = today - timedelta(days=today.weekday())
     out = []
     for i in range(7):
@@ -726,6 +766,8 @@ def week_days(today: date, plan_sessions: list[dict], activities: list[dict], su
         items = [{"state": "done", "sport": sport(a["activity_type"]), "title": a.get("title") or "Activity",
                   "km": round((a.get("distance_m") or 0) / 1000, 1),
                   "minutes": round((a.get("duration_s") or 0) / 60), "how": ""} for a in acts]
+        if iso in commute and d >= today and not any(a.get("activity_id") in work_rides for a in acts):
+            items.append({"state": "commute", "sport": "ride", "title": "Cycle to work and back", "km": None, "minutes": None, "how": ""})
         todo = today_sessions if d == today else [
             s for s in plan_sessions if s["date"] == iso and s.get("session_type") != "rest"
         ] + [s for s in suggestions if s["date"] == iso]
@@ -733,10 +775,11 @@ def week_days(today: date, plan_sessions: list[dict], activities: list[dict], su
             if s.get("status") == "completed":
                 continue  # already listed as the activity that completed it
             items.append({
-                "state": "missed" if s.get("status") == "missed" or d < today else "suggested" if "status" not in s else "planned",
+                "id": s.get("id"), "state": "missed" if s.get("status") == "missed" or d < today else "suggested" if "status" not in s else "planned",
                 "sport": s.get("kind") or session_sport(s), "title": s["title"], "km": None,
                 "minutes": s.get("target_duration_min") or s.get("minutes"),
                 "how": " ".join(x for x in (s.get("description") or s.get("how"), s.get("note")) if x),
+                "weather": s["note"] if s.get("weather") else "", "indoors": s.get("where") == "indoors",
             })
         out.append({"date": iso, "items": items})
     return out
@@ -776,16 +819,18 @@ def day_type(today: date, sessions: list[dict], races: list[dict]) -> str:
     real = [s for s in sessions if s.get("session_type") != "rest"]
     if not real:
         return "rest"
-    # Gym time doesn't burn enough to turn an easy day into a big one.
+    # Gym time doesn't burn enough to turn an easy day into a big one, nor does the way to work.
     minutes = sum(s.get("target_duration_min") or s.get("minutes") or 0 for s in real
-                  if (s.get("kind") or session_sport(s)) != "strength")
+                  if s.get("session_type") != "commute" and (s.get("kind") or session_sport(s)) != "strength")
     return "hard" if minutes >= 75 or any(s.get("session_type") in HARD_SESSIONS for s in real) else "easy"
 
 
 def fuel_target(kind: str, weight_kg: float, stats: list[dict], activities: list[dict],
-                sessions: list[dict], phase: str, today: date, weight: Optional[dict] = None) -> Optional[dict]:
+                sessions: list[dict], phase: str, today: date, weight: Optional[dict] = None,
+                big_meal: str = "") -> Optional[dict]:
     """Today's food target: usual non-training burn + today's session − a deficit
-    that shrinks to zero on days that matter. Never below resting burn."""
+    that shrinks to zero on days that matter. Never below resting burn. big_meal is the
+    name of a dinner out: no deficit that day, because a week is what counts."""
     full_days = [r for r in stats if 0 < (today - _d(r["date"])).days <= 21
                  and r.get("cals_total") and r.get("cals_active") is not None]
     if len(full_days) < 5:
@@ -816,12 +861,14 @@ def fuel_target(kind: str, weight_kg: float, stats: list[dict], activities: list
 
     f = FUEL[kind]
     status = (weight or {}).get("status")
-    gap = 0 if status in ("reached", "too_fast") else DEFICIT.get(phase, {}).get(kind, 0)
+    gap = 0 if status in ("reached", "too_fast") or big_meal else DEFICIT.get(phase, {}).get(kind, 0)
     # Never below resting burn: training on less than that isn't health.
     kcal = max(everyday + session_kcal - gap, resting)
     why = f["why"]
     if status == "too_fast":
         why = "You're losing weight too quickly, so there's no deficit until it steadies."
+    elif big_meal and kind in ("rest", "easy", "hard"):
+        why = f"{big_meal} today, so there's no deficit. Eat normally before it, with protein at each meal, and enjoy it."
     elif phase in ("taper", "recover") and kind in ("rest", "easy", "hard"):
         why = "No deficit this week. Let your body absorb the work."
     return {

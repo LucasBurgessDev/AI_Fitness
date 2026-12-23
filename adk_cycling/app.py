@@ -250,9 +250,11 @@ async def chat(request: Request):
 async def chat_stream(request: Request):
     session = _require_session(request)
     body = await request.json()
-    message = body.get("message", "").strip()
-    session_id = body.get("session_id", "").strip()
-    if not message:
+    import chat_photos
+    message = str(body.get("message") or "").strip()
+    session_id = str(body.get("session_id") or "").strip()
+    photos = [str(p) for p in body.get("photos") or []][:chat_photos.MAX_PER_MESSAGE]
+    if not message and not photos:
         raise HTTPException(status_code=400, detail="message is required")
     if not session_id:
         raise HTTPException(status_code=400, detail="session_id is required")
@@ -263,7 +265,7 @@ async def chat_stream(request: Request):
         import json
         from agent import run_agent_stream
         try:
-            async for evt in run_agent_stream(message, session_id, email):
+            async for evt in run_agent_stream(message, session_id, email, photos):
                 yield f"data: {json.dumps(evt)}\n\n"
         except Exception as e:
             LOGGER.exception("Agent stream error: %s", e)
@@ -274,6 +276,110 @@ async def chat_stream(request: Request):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/chat/photo")
+async def api_chat_photo(request: Request, session_id: str = Form(...), file: UploadFile = File(...)):
+    """Keep a photo with a conversation. Returns its id, to send with the message."""
+    session = _require_session(request)
+    import asyncio
+    import chat_photos
+    raw = await file.read(chat_photos.MAX_BYTES + 1)
+    if len(raw) > chat_photos.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="That photo is too big. 15 MB is the most.")
+    try:
+        photo_id = await asyncio.to_thread(chat_photos.save, session["email"], session_id, raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That doesn't look like a photo.")
+    except Exception as exc:
+        LOGGER.exception("Chat photo upload error: %s", exc)
+        raise HTTPException(status_code=500, detail="Couldn't send that photo. Try again.")
+    return JSONResponse({"id": photo_id})
+
+
+@app.get("/api/chat/photo/{session_id}/{photo_id}")
+async def api_chat_photo_get(request: Request, session_id: str, photo_id: str):
+    session = _require_session(request)
+    import asyncio
+    import chat_photos
+    try:
+        data = await asyncio.to_thread(chat_photos.load, session["email"], session_id, photo_id)
+    except ValueError:
+        data = None
+    if data is None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@app.get("/api/chat/chart")
+async def api_chat_chart(request: Request, metrics: str, days: int = 30):
+    """Redraw a chart over a different stretch of time."""
+    _require_session(request)
+    import asyncio
+    import coach_cards
+    try:
+        return JSONResponse(await asyncio.to_thread(coach_cards.chart, metrics.split(","), days))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/chat/card/{name}")
+async def api_chat_card(request: Request, name: str):
+    _require_session(request)
+    import asyncio
+    import coach_cards
+    if name not in coach_cards.CARDS:
+        raise HTTPException(status_code=404, detail="No such card")
+    try:
+        return JSONResponse(await asyncio.to_thread(coach_cards.CARDS[name], ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+_actions_running: set = set()
+
+
+@app.post("/api/chat/action")
+async def api_chat_action(request: Request):
+    """Do, or turn down, something the coach offered. The saved offer decides what runs."""
+    session = _require_session(request)
+    import asyncio
+    import agent
+    import bq_cache
+    import coach_actions
+    import session_store
+    body = await request.json()
+    session_id, card_id = str(body.get("session_id") or ""), str(body.get("card_id") or "")
+    if card_id in _actions_running:
+        raise HTTPException(status_code=409, detail="Already on it. Give it a moment.")
+    _actions_running.add(card_id)  # before reading its state, so a double tap can't do it twice
+    try:
+        conversation = await asyncio.to_thread(session_store.load_session, session["email"], session_id)
+        card = next((c for m in (conversation or {}).get("messages", []) for c in m.get("cards") or []
+                     if c["id"] == card_id and c["type"] == "action"), None)
+        if card is None:
+            raise HTTPException(status_code=404, detail="That offer has gone. Ask your coach again.")
+        if card["state"] != "open":
+            return JSONResponse(card)
+        if body.get("dismiss"):
+            card = {**card, "state": "dismissed"}
+        else:
+            result = await asyncio.to_thread(coach_actions.run, session["email"], card)
+            card = {**card, "state": "done", "result": result}
+            bq_cache.clear()
+        try:
+            await asyncio.to_thread(session_store.update_card, session["email"], session_id, card)
+        except Exception as exc:  # it happened, so don't invite a second go
+            LOGGER.error("Could not save the state of an offer: %s", exc)
+        agent.note_action(session_id, card)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        LOGGER.exception("Coach action failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Couldn't do that. Nothing was changed.")
+    finally:
+        _actions_running.discard(card_id)
+    return JSONResponse(card)
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +435,11 @@ async def delete_session(request: Request, session_id: str):
     import session_store
     from agent import evict_session
     session_store.delete_session(session["email"], session_id)
+    try:
+        import chat_photos
+        chat_photos.delete_all(session["email"], session_id)
+    except Exception as exc:
+        LOGGER.error("Could not delete a conversation's photos: %s", exc)
     evict_session(session_id)
     return JSONResponse({"deleted": session_id})
 
@@ -397,6 +508,7 @@ async def settings_post(request: Request):
         "goals": (form.get("goals", "") or "").strip(),
         "equipment": (form.get("equipment", "") or "").strip(),
         "location": location,
+        "commute_days": [i for i in range(5) if form.get(f"commute_{i}") == "true"] if form.get("commute_shown") else current_profile.get("commute_days", []),
         "reminders": {
             "morning_checkin_enabled": form.get("morning_checkin_enabled") == "true",
             "morning_checkin_time": form.get("morning_checkin_time", "07:30"),
@@ -955,8 +1067,6 @@ async def api_calories(request: Request, days: int = 35):
 async def api_calories_entry(request: Request):
     """Upsert a calorie entry for a given date (one row per day)."""
     _require_session(request)
-    from google.cloud import bigquery
-    from datetime import datetime, timezone
 
     body = await request.json()
     date_str = body.get("date", "")
@@ -974,48 +1084,15 @@ async def api_calories_entry(request: Request):
     if calories_eaten is None or any(not 0 <= v <= 15000 for v in amounts):
         raise HTTPException(status_code=400, detail="Check those numbers and try again.")
 
-    # add: a meal on top of the day's total, summed in the database so a stale page
-    # can't overwrite it. Otherwise replace, but only the columns that were sent.
-    if body.get("add"):
-        sets = [f"{c} = IF(S.{c} IS NULL, T.{c}, IFNULL(T.{c}, 0) + S.{c})"
-                for c in ("calories_eaten", "sugar_g", "protein_g")]
-    else:
-        sets = [f"{c} = S.{c}" for c in ("calories_eaten", "sugar_g", "protein_g", "notes") if c in body]
-    set_sql = ", ".join(sets + ["updated_at = S.updated_at"])
-
-    client = bigquery.Client(project=PROJECT_ID)
-    now_ts = datetime.now(timezone.utc).isoformat()
-
-    # MERGE upsert — one authoritative row per date
-    sql = f"""
-    MERGE `{PROJECT_ID}.garmin.calorie_entries` T
-    USING (SELECT @date AS date, @calories AS calories_eaten, @sugar AS sugar_g, @protein AS protein_g,
-                  @notes AS notes, @updated AS updated_at) S
-    ON T.date = S.date
-    WHEN MATCHED THEN
-      UPDATE SET {set_sql}
-    WHEN NOT MATCHED THEN
-      INSERT (date, calories_eaten, sugar_g, protein_g, notes, updated_at)
-      VALUES (S.date, S.calories_eaten, S.sugar_g, S.protein_g, S.notes, S.updated_at)
-    """
-    job_config = bigquery.QueryJobConfig(
-        query_parameters=[
-            bigquery.ScalarQueryParameter("date",     "STRING",    date_str),
-            bigquery.ScalarQueryParameter("calories", "INT64",     int(calories_eaten) if calories_eaten is not None else None),
-            bigquery.ScalarQueryParameter("sugar",    "FLOAT64",   float(sugar_g) if sugar_g is not None else None),
-            bigquery.ScalarQueryParameter("protein",  "FLOAT64",   float(protein_g) if protein_g is not None else None),
-            bigquery.ScalarQueryParameter("notes",    "STRING",    notes),
-            bigquery.ScalarQueryParameter("updated",  "TIMESTAMP", now_ts),
-        ]
-    )
+    import asyncio
+    import season_data
+    values = {"calories_eaten": int(calories_eaten), "sugar_g": sugar_g, "protein_g": protein_g, "notes": notes}
     try:
-        client.query(sql, job_config=job_config).result()
+        await asyncio.to_thread(season_data.save_food, date_str, {k: v for k, v in values.items() if k in body}, bool(body.get("add")))
     except Exception as exc:
         LOGGER.exception("Calories entry BQ error: %s", exc)
         return JSONResponse({"error": "Couldn't save that. Try again."}, status_code=500)
 
-    import bq_cache
-    bq_cache.clear()
     return JSONResponse({
         "ok": True, "date": date_str, "calories_eaten": calories_eaten,
         "sugar_g": sugar_g, "protein_g": protein_g,
@@ -2372,18 +2449,6 @@ async def _check_plan_milestones(email: str, subs: list, private_key: str) -> in
     return sent
 
 
-def _ride_weather(today: str) -> str:
-    """The plan's weather note for today's ride, or nothing."""
-    try:
-        import plan_progress
-        p = profile_store.load()
-        s = plan_progress.suggest_next_session(p.get("equipment", ""), p.get("location") or {})
-        return s["adjusted_session"]["note"] if s.get("swapped") and s["session"]["date"] == today else ""
-    except Exception as exc:
-        LOGGER.warning("Weather note unavailable: %s", exc)
-        return ""
-
-
 async def _send_daily_reminders(email: str, subs: list, private_key: str, reminders: dict, now) -> int:
     """Check-ins, training and the Sunday review. Each is worded from today's data, stays
     quiet if there's nothing left to do, and goes out once however many copies of the
@@ -2399,9 +2464,7 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
     if due:
         try:
             day = await asyncio.to_thread(season_data.get_next, email)
-            messages = [(k, rules.BUILD[k](day, day["log"])) for k in due if k != "training_reminder"]
-            if "training_reminder" in due:
-                messages.append(("training_reminder", rules.training(day, day["log"], await asyncio.to_thread(_ride_weather, day["date"]))))
+            messages = [(k, rules.BUILD[k](day, day["log"])) for k in due]
         except Exception as exc:
             LOGGER.warning("Reminder data unavailable, sending plain ones: %s", exc)
             plain = {"morning_checkin": ("Morning check-in 🌅", "How are you feeling today?", "/checkin?t=morning"),

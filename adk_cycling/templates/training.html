@@ -16,7 +16,13 @@
   .wlist { flex: 1; min-width: 0; display: grid; gap: 0.6rem; }
   .witem { display: flex; justify-content: space-between; gap: 0.8rem; font-size: 0.9rem; } .witem .num { white-space: nowrap; }
   .witem small { display: block; color: var(--text-muted); font-size: 0.79rem; line-height: 1.4; margin-left: 1.05rem; }
-  .is-missed { opacity: 0.6; } .is-planned .dot, .is-suggested .dot { background: none; box-shadow: inset 0 0 0 2px var(--leg); }
+  .fc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.25rem; }
+  .fc button { background: none; border: 0; border-bottom: 3px solid var(--f); border-radius: 8px 8px 0 0; padding: 0.4rem 0; min-height: 44px; color: var(--text-muted); font: 500 0.76rem 'Inter', sans-serif; cursor: pointer; } .fc button[aria-pressed=true] { background: var(--surface-2); color: var(--text); }
+  .fc i { display: block; font-style: normal; font-size: 1.25rem; line-height: 1.5; } .fc b { font-size: 0.85rem; color: var(--text); } .fc button:focus-visible { outline: 2px solid var(--accent); }
+  .f-good { --f: var(--green); } .f-window { --f: var(--amber); } .f-grim { --f: var(--watts); }
+  .wevent { font-size: 0.86rem; font-weight: 600; } .sky { font-size: 0.95rem; } .ask { display: inline-block; margin-top: 0.9rem; min-height: 44px; line-height: 1.6; text-decoration: none; font-size: 0.88rem; }
+  details.card summary { cursor: pointer; } details.card summary h2 { display: inline; } details.card[open] summary { margin-bottom: 0.75rem; }
+  .is-missed { opacity: 0.6; } .is-planned .dot, .is-suggested .dot, .is-commute .dot { background: none; box-shadow: inset 0 0 0 2px var(--leg); }
 </style>
 <style>
   .page-main {
@@ -334,18 +340,26 @@
     }
   }
 
-  const TAG = {done: 'Done', missed: 'Missed', planned: 'Planned', suggested: 'Add-on'};
+  const TAG = {done: 'Done', missed: 'Missed', planned: 'Garmin', suggested: 'Add-on', commute: 'Commute'};
+  const sky = w => w ? `<span class="sky${w.state === 'grim' ? ' grim' : ''}" role="img" aria-label="${esc(w.text)}" title="${esc(w.text)}">${w.icon}</span>` : '';
+  const weekRows = (days, today) => days.map(d => `<div class="wday${d.date === today ? ' now' : ''}"><div class="wname">${day(d.date, {weekday: 'short'})}<small>${day(d.date, {day: 'numeric'})} ${sky(d.weather)}</small></div>
+          <div class="wlist">${d.event ? `<div class="wevent">${esc(d.event.label)}</div>` : ''}${d.items.map(s => `<div class="witem s-${s.sport} is-${s.state}"><div><span class="dot"></span>${esc(s.title)}<small>${TAG[s.state]}${s.indoors ? ', indoors' : ''}${s.weather ? `. ${esc(s.weather)}` : ''}</small></div>
+            <span class="num">${s.km ? s.km + ' km' : s.minutes ? s.minutes + ' min' : ''}</span></div>`).join('') || (d.event ? '' : '<span class="sub">Rest</span>')}</div></div>`).join('');
   function renderWeek(D) {
     const w = D.week, KINDS = [['run', 'Runs'], ['ride', 'Rides'], ['brick', 'Bricks'], ['strength', 'Strength']];
     $('root').className = '';
     $('root').innerHTML = `
       <section class="card"><h2>Today</h2>${sessionRows(D)}<p class="sub" style="margin-top:0.6rem">${esc(D.readiness.headline)}. ${D.body ? '' : '<a class="link" href="/checkin?t=morning">Check in</a> to adjust this to how you feel.'}</p></section>
+      ${D.forecast.length ? `<section class="card"><h2>Riding weather</h2><div class="fc" role="group" aria-label="Pick a day">${D.forecast.map((f, i) => `<button class="f-${f.state}" aria-pressed="${!i}" aria-label="${day(f.date, {weekday: 'long'})}: ${esc(f.text)}"><span>${day(f.date, {weekday: 'short'})}</span><i>${f.icon}</i><b>${f.high == null ? '' : Math.round(f.high) + '°'}</b></button>`).join('')}</div>
+        <p class="sub" id="fc-text" role="status" style="margin-top:0.7rem"></p></section>` : ''}
       <section class="card"><h2>This week</h2>
         <div class="tally">${KINDS.map(([k, l]) => `<div class="s-${k}"><b class="num">${w.done[k]}/${w.targets[k]}</b><span class="dot"></span>${l}</div>`).join('')}</div>
-        ${w.days.map(d => `<div class="wday${d.date === D.date ? ' now' : ''}"><div class="wname">${day(d.date, {weekday: 'short'})}<small>${day(d.date, {day: 'numeric'})}</small></div>
-          <div class="wlist">${d.items.map(s => `<div class="witem s-${s.sport} is-${s.state}"><div><span class="dot"></span>${esc(s.title)}<small>${TAG[s.state]}</small></div>
-            <span class="num">${s.km ? s.km + ' km' : s.minutes ? s.minutes + ' min' : ''}</span></div>`).join('') || '<span class="sub">Rest</span>'}</div></div>`).join('')}
-        <p class="sub" style="margin-top:0.8rem">${D.has_plan ? 'Planned sessions come from Garmin. Add-ons are what this app suggests around them, always easy.' : 'No Garmin Coach plan is active, so these are all suggestions.'}</p></section>`;
+        ${weekRows(w.days, D.date)}
+        <p class="sub" style="margin-top:0.8rem">${D.has_plan ? 'Planned sessions come from Garmin. Add-ons are what this app suggests around them, always easy.' : 'No Garmin Coach plan is active, so these are all suggestions.'}</p>
+        <a class="btn-quiet ask" href="/chat?ask=${encodeURIComponent('Can you move my week around? ')}">Something come up? Rearrange it</a></section>
+      <details class="card"${[0, 5, 6].includes(new Date(D.date + 'T12:00').getDay()) ? ' open' : ''}><summary><h2>Next week</h2></summary>${weekRows(D.next_week.days, D.date)}</details>`;
+    const fc = [...document.querySelectorAll('.fc button')], tell = i => { fc.forEach((b, k) => b.setAttribute('aria-pressed', k === i)); const f = D.forecast[i]; $('fc-text').textContent = `${day(f.date, {weekday: 'long'})}: ${f.text}.`; };
+    fc.forEach((b, i) => { b.onclick = () => tell(i); }); if (fc.length) tell(0);
   }
   document.addEventListener('DOMContentLoaded', () => { api('/api/today').then(renderWeek).catch(fail); loadPlan(); });
 </script>

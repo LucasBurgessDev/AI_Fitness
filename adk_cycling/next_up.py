@@ -101,7 +101,7 @@ def next_up(now: datetime, day: dict[str, Any], log: dict[str, Any], stats: list
             add(95, "morning", "Do your morning check-in", because + ("Now add your mood and legs, and that settles today's plan." if because
                            else "Mood and legs. It decides how hard today should be."),
                 "Check in", "/checkin?t=morning")
-        elif not day.get("body"):
+        elif not (day.get("body") or {}).get("legs"):
             add(90, "legs", "How do your legs feel?", "Your check-in is in. Add your legs and today's training adjusts to match.",
                 "Add legs", "/checkin?t=morning")
         if not log["food_yesterday"]:

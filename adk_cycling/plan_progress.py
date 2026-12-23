@@ -1,6 +1,5 @@
 """
-Read-only BigQuery progress computation + weather/equipment session-suggestion
-logic for the training plan feature.
+Read-only BigQuery progress computation for the training plan feature.
 
 Synchronous throughout (see weather.py's module docstring for why) — safe to
 call directly from agent.py's plain-`def` tool functions, and from app.py's
@@ -9,8 +8,7 @@ existing pattern in app.py's _compute_goals_data.
 
 Session matching, weekly rollups, and milestone detection are pure functions
 (no I/O) wherever practical, mirroring achievements.py's discipline — the
-I/O-performing wrappers (get_baseline_fitness, get_plan_progress,
-suggest_next_session) are thin shells around them.
+I/O-performing wrappers (get_baseline_fitness, get_plan_progress) are thin shells around them.
 """
 from __future__ import annotations
 
@@ -95,7 +93,7 @@ def ensure_garmin_plan_synced() -> None:
     """When USE_GARMIN_COACHING_PLAN is on, refresh plan_store from the latest
     cached Garmin Coach plan before anything reads it — cheap (a cached GCS
     read most of the time; see garmin_plan_store.py), so safe to call at the
-    top of every plan-reading entry point (get_plan_progress, suggest_next_session,
+    top of every plan-reading entry point (get_plan_progress,
     agent.get_training_plan). No-ops entirely when the flag is off."""
     import feature_flags
     if not feature_flags.USE_GARMIN_COACHING_PLAN:
@@ -214,15 +212,17 @@ def build_and_save_plan(goal_text: str, target_date: date, discipline: str = "cy
     return {**plan, "outgoing_summary": outgoing_summary}
 
 
-def _match_sessions(sessions: list[dict], activities: list[dict], today_iso: str) -> list[dict]:
+def _match_sessions(sessions: list[dict], activities: list[dict], today_iso: str, commutes: set = frozenset()) -> list[dict]:
     """Pure function: diff planned sessions against actual Garmin activities.
 
     Manual completions (status already "completed"/"skipped" with note="manual")
     are left untouched — this sweep only ever mutates sessions still "pending".
+    `commutes` holds the ids of rides to and from work, which don't stand in for a session.
     """
     by_date: dict[str, list[dict]] = {}
     for a in activities:
-        by_date.setdefault(a.get("date"), []).append(a)
+        if a.get("activity_id") not in commutes:
+            by_date.setdefault(a.get("date"), []).append(a)
 
     updated: list[dict] = []
     # An activity can satisfy only one session — otherwise, with two sessions on a
@@ -344,7 +344,7 @@ def get_plan_progress() -> dict[str, Any]:
     session_dates = [s["date"] for s in plan.get("sessions", [])]
     start_date = min(session_dates) if session_dates else plan["baseline"]["captured_on"]
     activities_sql = f"""
-        SELECT date, activity_id, activity_type, duration_s, tss
+        SELECT date, activity_id, activity_type, duration_s, distance_m, start_time_local, tss
         FROM `{PROJECT_ID}.garmin.garmin_activities`
         WHERE date >= '{start_date}'
         QUALIFY ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY run_date DESC) = 1
@@ -365,7 +365,10 @@ def get_plan_progress() -> dict[str, Any]:
         ctl_by_week[wk] = r["ctl"]  # last value in the week wins (most recent)
 
     today_iso = date.today().isoformat()
-    updated_sessions = _match_sessions(plan["sessions"], activities, today_iso)
+    import duathlon
+    import profile as profile_store
+    commutes = duathlon.commute_ids(activities, profile_store.load().get("commute_days") or [])
+    updated_sessions = _match_sessions(plan["sessions"], activities, today_iso, commutes)
     weeks = _weekly_rollup(
         updated_sessions,
         baseline_ctl=plan.get("baseline", {}).get("ctl"),
@@ -402,66 +405,6 @@ def _current_phase(plan: dict, today_iso: str) -> Optional[dict]:
         if phase_dates and min(phase_dates) <= today_iso <= max(phase_dates):
             return {"name": phase["name"], "label": plan_generator.PHASE_LABELS.get(phase["name"], phase["name"])}
     return None
-
-
-def suggest_next_session(equipment_text: str, location: dict[str, Any]) -> dict[str, Any]:
-    """Return today's (or the next pending) planned session, adjusted for the
-    weather forecast and available equipment. Pure decision rules, no LLM call."""
-    ensure_garmin_plan_synced()
-    plan = plan_store.load()
-    if not plan.get("active"):
-        return {"active": False}
-
-    today_iso = date.today().isoformat()
-    pending = [s for s in plan["sessions"] if s["status"] == "pending" and s["date"] >= today_iso]
-    if not pending:
-        return {"active": True, "session": None, "note": "No upcoming sessions in the plan."}
-    session = min(pending, key=lambda s: s["date"])
-
-    if session["session_type"] == "rest":
-        return {"active": True, "session": session, "adjusted": False}
-
-    import weather as weather_mod
-    lat, lon = location.get("lat"), location.get("lon")
-    forecast = weather_mod.get_forecast(lat, lon, days=3) if lat is not None and lon is not None else {}
-    day_forecast = (forecast.get("days") or {}).get(session["date"])
-
-    adjusted = dict(session)
-    swap_reason = None
-    if day_forecast:
-        precip = day_forecast.get("precip_prob_pct") or 0
-        temp_min = day_forecast.get("temp_min_c")
-        wind = day_forecast.get("wind_kph") or 0
-        is_precision = session["session_type"] in (
-            "sweet_spot", "hill_repeats", "intervals", "tempo", "tempo_run",
-        )
-        threshold = 40 if is_precision else 70
-        bad_weather = (
-            precip >= threshold
-            or (temp_min is not None and temp_min < 2)
-            or wind > 45
-        )
-        if bad_weather and session["session_type"] in plan_generator.OUTDOOR_CYCLING_TYPES:
-            equipment_lower = (equipment_text or "").lower()
-            has_trainer = any(k in equipment_lower for k in ("zwift", "kickr", "trainer", "turbo"))
-            if has_trainer:
-                adjusted["equipment_hint"] = "indoor trainer"
-                adjusted["note"] = "Moved indoors — " + day_forecast["description"]
-                swap_reason = f"weather: {day_forecast['description']}"
-            else:
-                adjusted["note"] = (
-                    f"Forecast looks rough ({day_forecast['description']}) and there's no indoor "
-                    "trainer on file — consider easing the effort or swapping to another day this week."
-                )
-                swap_reason = f"weather (no indoor option): {day_forecast['description']}"
-
-    return {
-        "active": True,
-        "session": session,
-        "adjusted_session": adjusted,
-        "swapped": swap_reason is not None,
-        "swap_reason": swap_reason,
-    }
 
 
 def evaluate_plan_milestones(plan: dict[str, Any], state: dict[str, Any] | None) -> tuple[list[dict], dict]:

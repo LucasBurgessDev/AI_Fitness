@@ -27,7 +27,7 @@
       <section class="card one"><h2>One change for ${R.newer ? 'the week after' : 'next week'}</h2><strong>${esc(R.change.title)}</strong><p class="sub">${esc(R.change.why)}</p></section>
       ${list('What went well', R.good)}${list('What slipped', R.slipped, true)}
       <section class="card"><h2>The change before that</h2><div class="row"><div>${esc(R.last_change.title)}<small>${esc(R.last_change.result)}</small></div><span>${R.last_change.met ? 'Done ✓' : 'Not yet'}</span></div></section>
-      <section class="card"><h2>The numbers</h2><table class="nums"><thead><tr><th></th><th>This week</th><th>Month before</th></tr></thead><tbody>${R.rows.map(r => `<tr class="${r.tone}"><td>${r.label}</td><td>${r.value}</td><td>${r.usual || '–'}</td></tr>`).join('')}</tbody></table></section>`;
+      <section class="card"><h2>The numbers</h2><table class="nums"><thead><tr><th></th><th>This week</th><th>Month before</th></tr></thead><tbody>${R.rows.map(r => `<tr class="${r.tone}"><td>${r.label}</td><td>${r.value}</td><td>${r.usual || '–'}</td></tr>`).join('')}</tbody></table></section><a class="btn-quiet" style="display:block;text-align:center;text-decoration:none" href="/chat?from=/review&ask=${encodeURIComponent('Help me plan my one change for next week: '+R.change.title)}">Talk to your coach about this</a>`;
     $('older').onclick = () => go(R.older); $('newer').onclick = () => go(R.newer);
     if (!week) {  // opened, so Goals can stop suggesting it
       const d = new Date(), today = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);

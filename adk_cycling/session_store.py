@@ -11,7 +11,8 @@ Session JSON shape:
   "title": "First 60 chars of first user message",
   "created_at": "ISO8601",
   "updated_at": "ISO8601",
-  "messages": [{"role": "user|assistant", "content": "...", "timestamp": "ISO8601"}]
+  "messages": [{"role": "user|assistant", "content": "...", "timestamp": "ISO8601",
+                "cards": [...], "photos": ["id"], "next": ["follow-up question"]}]
 }
 """
 from __future__ import annotations
@@ -94,8 +95,8 @@ def load_session(email: str, session_id: str) -> dict | None:
         return None
 
 
-def append_message(email: str, session_id: str, role: str, content: str) -> None:
-    """Read-modify-write: append a message and update title/updated_at."""
+def append_exchange(email: str, session_id: str, messages: list[dict]) -> None:
+    """Read-modify-write: add messages ({role, content, and maybe cards, photos, next})."""
     _, bucket = _get_client()
     if bucket is None:
         return
@@ -112,25 +113,27 @@ def append_message(email: str, session_id: str, role: str, content: str) -> None
                 "updated_at": _now_iso(),
                 "messages": [],
             }
-
-        session["messages"].append({
-            "role": role,
-            "content": content,
-            "timestamp": _now_iso(),
-        })
-
-        # Set title from first user message
-        if role == "user" and session.get("title") == "New conversation":
-            session["title"] = content[:60]
-
+        for m in messages:
+            session["messages"].append({**{k: v for k, v in m.items() if v or k in ("role", "content")}, "timestamp": _now_iso()})
+            if m["role"] == "user" and session.get("title") == "New conversation":
+                session["title"] = m["content"][:60] or "Photo"
         session["updated_at"] = _now_iso()
-
-        blob.upload_from_string(
-            json.dumps(session, indent=2, ensure_ascii=False),
-            content_type="application/json",
-        )
+        blob.upload_from_string(json.dumps(session, indent=2, ensure_ascii=False), content_type="application/json")
     except Exception as exc:
-        LOGGER.error("session_store.append_message error: %s", exc)
+        LOGGER.error("session_store.append_exchange error: %s", exc)
+
+
+def update_card(email: str, session_id: str, card: dict) -> None:
+    """Replace a card in a saved conversation, matched on its id."""
+    _, bucket = _get_client()
+    if bucket is None:
+        return
+    blob = bucket.blob(_blob_path(email, session_id))
+    session = json.loads(blob.download_as_text())
+    for m in session["messages"]:
+        if m.get("cards"):
+            m["cards"] = [card if c["id"] == card["id"] else c for c in m["cards"]]
+    blob.upload_from_string(json.dumps(session, indent=2, ensure_ascii=False), content_type="application/json")
 
 
 def list_sessions(email: str) -> list[dict]:
@@ -214,10 +217,12 @@ def get_restore_context(email: str, session_id: str) -> str:
     session = load_session(email, session_id)
     if not session or not session.get("messages"):
         return ""
+    import coach_cards
     messages = session["messages"][-_RESTORE_MESSAGES:]
     lines = ["[Prior conversation context — continue naturally from here]"]
     for msg in messages:
         role_label = "User" if msg["role"] == "user" else "Assistant"
-        lines.append(f"{role_label}: {msg['content']}")
+        extras = [coach_cards.as_text(c) for c in msg.get("cards") or []] + ["[Sent a photo]"] * len(msg.get("photos") or [])
+        lines.append(" ".join([f"{role_label}: {msg['content']}", *extras]))
     lines.append("[End of prior context]")
     return "\n".join(lines)

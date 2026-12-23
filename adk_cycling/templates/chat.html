@@ -29,6 +29,7 @@
   /* ── Messages ── */
   #scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
   #messages { max-width: var(--page); margin: 0 auto; padding: 0.75rem 1rem 1.5rem; display: flex; flex-direction: column; gap: 1.4rem; }
+  [data-theme="light"] .you { background: color-mix(in srgb, var(--accent) 13%, var(--surface)); }
   .you { align-self: flex-end; max-width: 85%; background: var(--surface-2); border-radius: 18px 18px 5px 18px; padding: 0.65rem 1rem; font-size: 0.95rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   .reply { min-width: 0; }
   .step { display: flex; align-items: center; gap: 0.6rem; color: var(--text-muted); font-size: 0.88rem; min-height: 1.6rem; }
@@ -51,13 +52,44 @@
   .tw { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
   .tw table { width: 100%; border-collapse: collapse; font-size: 0.87rem; font-variant-numeric: tabular-nums; }
   .tw th, .tw td { padding: 0.55rem 0.8rem; text-align: left; border-top: 1px solid var(--border); } .tw thead th { border-top: 0; color: var(--text-muted); font-weight: 500; font-size: 0.8rem; }
-  .chart { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 1rem; }
-  .chart p { font-size: 0.88rem; font-weight: 600; margin-bottom: 0.7rem; } .chart div { position: relative; height: 210px; }
+  .chart, .cd { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 1rem; }
+  .chart > p { font-size: 0.88rem; font-weight: 600; margin-bottom: 0.7rem; } .chart > div { position: relative; height: 210px; }
+
+  /* ── Cards ── */
+  .cards { display: grid; gap: 0.8rem; } .cards:not(:empty) + .md:not(:empty) { margin-top: 1rem; } .md:not(:empty) + .offers:not(:empty) { margin-top: 1rem; }
+  .t-green { --t: var(--green); } .t-amber { --t: var(--amber); } .t-red { --t: var(--watts); } .t-grey { --t: var(--text-muted); }
+  .s-run { --leg: var(--green); } .s-ride { --leg: var(--accent); } .s-brick { --leg: var(--amber); } .s-strength { --leg: var(--purple); } .s-other, .s-multisport { --leg: var(--text-muted); }
+  .cd-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.8rem; } .cd-head > div { min-width: 0; }
+  .cd h3 { font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; } .cd .dim { color: var(--text-muted); font-size: 0.83rem; line-height: 1.45; }
+  .pill { flex: none; border: 1px solid var(--t); color: var(--t); border-radius: 99px; padding: 0.16rem 0.65rem; font-size: 0.77rem; font-weight: 600; white-space: nowrap; }
+  .hero { margin-top: 0.7rem; font-size: 2.1rem; font-weight: 700; letter-spacing: -0.035em; line-height: 1; font-variant-numeric: tabular-nums; } .hero small { font-size: 0.9rem; font-weight: 500; letter-spacing: 0; color: var(--text-muted); margin-left: 0.4rem; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.4rem, 1fr)); gap: 0.8rem 0.6rem; margin-top: 1rem; } .facts span { display: block; font-size: 0.76rem; color: var(--text-muted); } .facts b { display: block; font-size: 1.02rem; font-weight: 650; font-variant-numeric: tabular-nums; margin: 0.08rem 0; color: var(--t, var(--text)); }
+  .seg { display: flex; gap: 2px; margin-top: 1.1rem; } .seg i { height: 12px; min-width: 4px; border-radius: 3px; background: var(--leg); }
+  .segkey { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.55rem; font-size: 0.79rem; color: var(--text-muted); } .segkey i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--leg); margin-right: 0.35rem; } .segkey b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .z1 { --leg: var(--text-muted); } .z2 { --leg: var(--accent); } .z3 { --leg: var(--green); } .z4 { --leg: var(--amber); } .z5 { --leg: var(--watts); } .n1 { --leg: var(--purple); } .n2 { --leg: var(--accent); } .n3 { --leg: var(--text-muted); }
+  .meter { margin-top: 0.9rem; font-size: 0.85rem; } .meter div { display: flex; justify-content: space-between; } .meter b { font-weight: 600; font-variant-numeric: tabular-nums; } .meter u { display: block; height: 8px; border-radius: 4px; background: var(--surface-2); margin-top: 0.35rem; overflow: hidden; } .meter u i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+  .wk { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.25rem; margin-top: 0.9rem; text-align: center; font-size: 0.74rem; color: var(--text-muted); } .wk > div { padding: 0.4rem 0; border-radius: 10px; min-height: 3.5rem; } .wk .on { background: var(--surface-2); color: var(--text); font-weight: 600; }
+  .wk i { display: block; width: 11px; height: 11px; border-radius: 50%; margin: 0.3rem auto 0; box-shadow: inset 0 0 0 2px var(--leg); } .wk i.done { background: var(--leg); } .wk i.missed { opacity: 0.35; }
+  .cd-rows { margin-top: 0.7rem; } .cd-row { display: flex; gap: 0.65rem; padding: 0.55rem 0; border-top: 1px solid var(--border); font-size: 0.9rem; line-height: 1.4; color: inherit; text-decoration: none; } .cd-row:first-child { border-top: 0; } .cd-row > i { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 0.38rem; background: var(--t, var(--leg, var(--border))); } .cd-row > div { flex: 1; min-width: 0; } .cd-row small { display: block; color: var(--text-muted); font-size: 0.81rem; } .cd-row > span { color: var(--text-muted); white-space: nowrap; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+  .cd-foot { margin-top: 0.7rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; } .cd-foot a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; padding: 0.35rem 0; white-space: nowrap; margin-left: auto; }
+  .stats { display: flex; gap: 1rem; margin-top: 0.6rem; } .stats > span { flex: 1; min-width: 0; } .stats span { font-size: 0.79rem; color: var(--text-muted); } .stats b { display: block; font-size: 1.4rem; font-weight: 700; letter-spacing: -0.03em; color: var(--text); line-height: 1.2; font-variant-numeric: tabular-nums; } .stats b small { font-size: 0.8rem; font-weight: 500; letter-spacing: 0; color: var(--text-muted); } .stats em { font-style: normal; display: flex; align-items: center; gap: 0.35rem; } .stats em i { width: 8px; height: 8px; border-radius: 50%; }
+  .plot { position: relative; height: 200px; margin-top: 0.9rem; }
+  .span { display: flex; gap: 0.25rem; margin-top: 0.7rem; } .span button { flex: 1; min-height: 36px; background: none; border: 0; border-radius: 9px; color: var(--text-muted); font: 500 0.8rem 'Inter', sans-serif; cursor: pointer; } .span button[aria-pressed=true] { background: var(--surface-2); color: var(--text); } .span button:disabled { opacity: 0.5; }
+  .offer { border-color: var(--accent); } .offer .go { display: flex; gap: 0.5rem; margin-top: 0.85rem; align-items: center; flex-wrap: wrap; } .offer .yes { background: var(--accent); color: var(--ground); border: 0; border-radius: 11px; padding: 0 1.1rem; min-height: 44px; font: 600 0.9rem 'Inter', sans-serif; cursor: pointer; } .offer .no { background: none; border: 0; color: var(--text-muted); min-height: 44px; padding: 0 0.7rem; font: 500 0.88rem 'Inter', sans-serif; cursor: pointer; } .offer button:disabled { opacity: 0.45; cursor: default; }
+  .offer .warn { margin-top: 0.6rem; font-size: 0.86rem; line-height: 1.45; padding-left: 0.7rem; border-left: 3px solid var(--amber); } .offer .warn + .dim, .offer .cd-rows + .dim { margin-top: 0.6rem; }
+  .offer.over { border-color: var(--border); } .offer .said { margin-top: 0.6rem; font-size: 0.88rem; color: var(--text-muted); } .offer .said.ok { color: var(--green); font-weight: 600; }
+  .next { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.9rem; } .next button { background: none; border: 1px solid var(--border); border-radius: 20px; color: var(--text); font: 0.87rem/1.35 'Inter', sans-serif; padding: 0.55rem 0.95rem; min-height: 40px; text-align: left; cursor: pointer; } .next button:hover { border-color: var(--accent); }
+
+  /* ── Photos ── */
+  .pics { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; max-width: 85%; margin-bottom: -0.9rem; } .pics img { display: block; max-width: 220px; max-height: 260px; border-radius: 16px; object-fit: cover; background: var(--surface-2); } .pics:last-child { margin-bottom: 0; }
+  #tray { display: flex; gap: 0.6rem; padding: 0.2rem 0.4rem 0.6rem; overflow-x: auto; } .pic { position: relative; flex: none; } .pic img { width: 68px; height: 68px; object-fit: cover; border-radius: 12px; display: block; } .pic.up img { opacity: 0.45; }
+  .pic button { position: absolute; top: -4px; right: -4px; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--ground); background: var(--text); color: var(--ground); display: grid; place-items: center; padding: 0; cursor: pointer; } .pic svg { width: 12px; height: 12px; stroke-width: 3; }
+  #cam { width: 42px; height: 42px; min-width: 42px; border-radius: 50%; margin-left: -0.75rem; } #cam svg { width: 22px; height: 22px; }
+  #tray-msg { color: var(--watts); font-size: 0.85rem; padding: 0 0.5rem 0.5rem; }
 
   /* ── Start of a conversation ── */
-  #start { min-height: 100%; max-width: 620px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; justify-content: center; }
+  #start { min-height: 100%; max-width: 620px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; justify-content: center; } #glance:not(:empty) { margin-top: 1.2rem; }
   #start h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; text-wrap: balance; }
-  #start > p { color: var(--text-muted); font-size: 0.95rem; line-height: 1.5; margin-top: 0.4rem; min-height: 1.5em; }
   #asks { display: grid; gap: 0.55rem; margin-top: 1.5rem; }
   .ask { text-align: left; padding: 0.85rem 1rem; min-height: 48px; font-size: 0.93rem; line-height: 1.4; transition: border-color 0.15s; }
   .ask:hover { border-color: var(--accent); }
@@ -99,12 +131,14 @@
       <button class="act" id="new" style="padding:0 0.6rem">{{ svg('<path d="M12 5v14M5 12h14"/>') }}New</button>
     </div>
     <div id="scroll">
-      <section id="start"><h2 id="hello">What's on your mind?</h2><p id="now"></p><div id="asks"></div></section>
+      <section id="start"><h2 id="hello">What's on your mind?</h2><div id="glance"></div><div id="asks"></div></section>
       <div id="messages" aria-live="polite" hidden></div>
     </div>
     <div class="compose">
       <button id="latest" hidden>Jump to latest</button>
-      <div class="box"><textarea id="message-input" rows="1" placeholder="Ask your coach" aria-label="Message"></textarea>
+      <div id="tray" hidden></div><div id="tray-msg" role="alert" hidden></div>
+      <input type="file" id="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+      <div class="box"><button class="act" id="cam" aria-label="Add a photo">{{ svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/>') }}</button><textarea id="message-input" rows="1" placeholder="Ask your coach" aria-label="Message"></textarea>
         <button id="send" aria-label="Send" disabled></button></div>
     </div>
   </div>
@@ -123,11 +157,12 @@
   const ICON = {{ {
     'send': svg('<path d="M12 19V5M6 11l6-6 6 6"/>'), 'stop': svg('<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>'),
     'copy': svg('<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>'),
-    'edit': svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'), 'bin': svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
+    'edit': svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>'), 'x': svg('<path d="M6 6l12 12M18 6L6 18"/>'), 'bin': svg('<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>'),
   } | tojson }};
   const params = new URLSearchParams(location.search), desk = matchMedia('(pointer: fine)').matches;
   const input = $('message-input'), scroller = $('scroll'), messages = $('messages');
   let convId = null, running = null, ticket = 0;
+  const pics = [];
 
   // ── Markdown: the coach's text can quote notes and event names, so raw HTML is
   // shown as text, images are dropped and only web links are clickable. ──
@@ -137,6 +172,7 @@
     box.innerHTML = marked.parse(cut >= 0 ? md.slice(0, cut) : md);
     box.querySelectorAll('a').forEach(a => { if (/^https?:|^\//.test(a.getAttribute('href') || '')) { if (a.host !== location.host) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } } else a.removeAttribute('href'); });
     box.querySelectorAll('table').forEach(t => { const w = el('div', 'tw'); t.replaceWith(w); w.append(t); });
+    box.querySelectorAll('code.language-next').forEach(c => c.parentElement.remove());
     box.querySelectorAll('code.language-chart').forEach(c => {
       const d = el('div', 'chart'); c.parentElement.replaceWith(d);
       try { if (!live) drawChart(d, JSON.parse(c.textContent)); } catch (_) { d.remove(); }
@@ -158,21 +194,105 @@
         scales: round ? {} : {x: {...axis, grid: {display: false}}, y: axis}}});
     charts.push({chart, box, spec});
   }
-  window.reloadCharts = () => charts.splice(0).forEach(c => { c.chart.destroy(); if (c.box.isConnected) { c.box.replaceChildren(); drawChart(c.box, c.spec); } });
+  window.reloadCharts = () => charts.splice(0).forEach(c => { c.chart.destroy(); if (c.box.isConnected) { c.box.replaceChildren(); (c.draw || drawChart)(c.box, c.spec); } });
+
+  // ── Cards. The server fills these in from the same data as the rest of the app. ──
+  const num = (v, dp) => Number(v).toLocaleString('en-GB', {minimumFractionDigits: 0, maximumFractionDigits: dp});
+  const tone = t => t ? ' t-' + t : '';
+  const link = l => l && /^\/(?!\/)/.test(l.href) ? `<a href="${esc(l.href)}">${esc(l.text)} ›</a>` : '';
+  const weekHtml = c => Array.isArray(c.days) ? `<div class="wk">${c.days.map(d => `<div class="${d.today ? 'on' : ''}">${esc(d.label)}${d.items.map(i => `<i class="s-${esc(i.sport)} ${esc(i.state)}" role="img" aria-label="${esc(i.title)}, ${esc(i.state)}"></i>`).join('')}</div>`).join('')}</div>` : '';
+  const rowsHtml = c => c.rows ? `<div class="cd-rows">${c.rows.map(r => { const a = r.href && /^\/(?!\/)/.test(r.href); return `<${a ? `a href="${esc(r.href)}"` : 'div'} class="cd-row${tone(r.tone)}${r.sport ? ' s-' + esc(r.sport) : ''}">${r.tone || r.sport ? '<i></i>' : ''}<div>${esc(r.title)}${r.done ? ' ✓' : ''}${r.text ? `<small>${esc(r.text)}</small>` : ''}</div>${r.value ? `<span>${esc(r.value)}</span>` : ''}</${a ? 'a' : 'div'}>`; }).join('')}</div>` : '';
+  function cardHtml(c) {
+    const size = (c.segments || []).reduce((s, x) => s + x.size, 0), segc = x => x.zone ? 'z' + x.zone : x.stage ? 'n' + x.stage : 's-' + x.sport;
+    return `<div class="cd-head"><div><h3>${esc(c.title)}</h3>${c.sub ? `<p class="dim">${esc(c.sub)}</p>` : ''}</div>${c.badge ? `<span class="pill${tone(c.badge.tone)}">${esc(c.badge.text)}</span>` : ''}</div>
+      ${c.big ? `<div class="hero">${esc(c.big.value)}<small>${esc(c.big.unit)}</small></div>` : ''}
+      ${c.facts ? `<div class="facts">${c.facts.map(f => `<div class="${tone(f.tone)}"><span>${esc(f.label)}</span><b>${esc(f.value)}</b><span>${esc(f.note)}</span></div>`).join('')}</div>` : ''}
+      ${c.segments ? `<div class="seg">${c.segments.map(x => `<i class="${segc(x)}" style="flex:${x.size / size} 1 0"></i>`).join('')}</div><div class="segkey">${c.segments.map(x => `<span class="${segc(x)}"><i></i>${esc(x.label)} <b>${esc(x.value)}</b></span>`).join('')}</div>` : ''}
+      ${(c.meters || []).map(m => `<div class="meter"><div><span>${esc(m.label)}</span><b>${num(m.have)} of ${num(m.need)}${esc(m.unit)}</b></div><u><i style="width:${Math.min(100, m.have / m.need * 100)}%"></i></u></div>`).join('')}
+      ${weekHtml(c)}
+      ${rowsHtml(c)}
+      ${c.note || c.link ? `<div class="cd-foot">${c.note ? `<span class="dim">${esc(c.note)}</span>` : ''}${link(c.link)}</div>` : ''}`;
+  }
+  const SPANS = [[14, '2 weeks'], [30, '1 month'], [90, '3 months'], [365, 'Year']];
+  function drawData(box, c) {
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), cols = [css('--accent'), css('--amber')];
+    const two = c.series.length > 1, sep = two && c.series[0].unit !== c.series[1].unit || c.ahead;
+    const d = iso => new Date(iso + 'T12:00').toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+    const change = s => { if (s.now == null || s.before == null) return two ? esc(s.span) : ''; const x = +(s.now - s.before).toFixed(s.dp); return x ? `${x > 0 ? 'up' : 'down'} ${num(Math.abs(x), s.dp)} on the ${esc(s.span.replace('last ', ''))} before` : 'same as before'; };
+    box.innerHTML = `<h3>${esc(c.title)}</h3><div class="stats">${c.series.map((s, i) => `<span><em>${two ? `<i style="background:${cols[i]}"></i>${esc(s.label)}` : c.ahead ? '' : esc(s.span[0].toUpperCase() + s.span.slice(1))}</em>${s.now != null ? `<b>${num(s.now, s.dp)}<small> ${esc(s.unit)}</small></b>${change(s)}` : ''}</span>`).join('')}</div>
+      <div class="plot"><canvas role="img"></canvas></div>
+      ${c.days ? `<div class="span" role="group" aria-label="How far back">${SPANS.map(([n, t]) => `<button data-n="${n}" aria-pressed="${n === c.days}">${t}</button>`).join('')}</div>` : ''}
+      ${c.link ? `<div class="cd-foot">${link(c.link)}</div>` : ''}`;
+    const cv = box.querySelector('canvas'); cv.setAttribute('aria-label', `${c.title}, ${d(c.labels[0])} to ${d(c.labels.at(-1))}`);
+    const axis = (s, i) => ({display: true, position: i ? 'right' : 'left', beginAtZero: s.bars, grid: {display: !i, color: css('--border')}, border: {display: false}, ticks: {color: sep && two ? cols[i] : css('--text-muted'), maxTicksLimit: 5, callback: v => num(v, 1)}});
+    const sets = c.series.map((s, i) => ({label: s.label, data: s.data, type: s.bars ? 'bar' : 'line', yAxisID: sep && i ? 'y1' : 'y', order: s.bars ? 2 : 1, borderColor: cols[i], unit: s.unit, dp: s.dp,
+      backgroundColor: s.bars ? (c.races ? s.data.map((_, k) => c.races.includes(k) ? cols[i] : cols[i] + '80') : two ? cols[i] + 'a0' : cols[i]) : 'transparent', borderWidth: s.bars ? 0 : 2.5, borderRadius: 4, cubicInterpolationMode: 'monotone', spanGaps: true, pointRadius: s.data.length > 40 ? 0 : 2.5, pointHoverRadius: 5, pointBackgroundColor: cols[i], maxBarThickness: 26}));
+    if (!two && c.series[0].average != null) sets.push({label: 'Average', data: c.labels.map(() => c.series[0].average), type: 'line', borderColor: css('--text-muted'), borderDash: [4, 4], borderWidth: 1.2, pointRadius: 0, pointHoverRadius: 0, unit: c.series[0].unit, dp: c.series[0].dp});
+    const chart = new Chart(cv, {data: {labels: c.labels.map(d), datasets: sets}, options: {responsive: true, maintainAspectRatio: false, interaction: {mode: 'index', intersect: false},
+      animation: matchMedia('(prefers-reduced-motion: reduce)').matches ? false : {duration: 450},
+      plugins: {legend: {display: false}, tooltip: {callbacks: {title: t => (c.weekly ? 'Week of ' : '') + t[0].label, label: t => `${t.dataset.label}: ${num(t.raw, t.dataset.dp)} ${t.dataset.unit}`}}},
+      scales: {x: {grid: {display: false}, ticks: {color: css('--text-muted'), maxTicksLimit: 6, maxRotation: 0}}, y: axis(c.series[0], 0), ...(sep && two ? {y1: axis(c.series[1], 1)} : {})}}});
+    const entry = {chart, box, spec: c, draw: drawData}; charts.push(entry);
+    box.querySelectorAll('.span button').forEach(b => b.onclick = async () => {
+      const all = [...box.querySelectorAll('.span button')]; all.forEach(x => x.disabled = true);
+      try {
+        const res = await fetch(`/api/chat/chart?metrics=${c.metrics.join(',')}&days=${b.dataset.n}`); if (!res.ok) throw 0;
+        const fresh = await res.json(); chart.destroy(); charts.splice(charts.indexOf(entry), 1); drawData(box, fresh);
+      } catch (_) { all.forEach(x => x.disabled = false); b.textContent = 'No data'; }
+    });
+  }
+  function drawOffer(box, c, ready) {
+    box.className = 'cd offer' + (c.state === 'open' ? '' : ' over');
+    box.innerHTML = `<h3>${esc(c.title)}</h3>${c.detail ? `<p class="dim">${esc(c.detail)}</p>` : ''}${weekHtml(c)}${rowsHtml(c)}${(c.warnings || []).map(w => `<p class="warn">${esc(w)}</p>`).join('')}${c.note ? `<p class="dim">${esc(c.note)}</p>` : ''}${c.state === 'open' ? `<div class="go"><button class="yes" ${ready ? '' : 'disabled'}>${esc(c.button)}</button><button class="no" ${ready ? '' : 'disabled'}>No thanks</button></div><p class="said" role="status" hidden></p>`
+      : `<p class="said${c.state === 'done' ? ' ok' : ''}" role="status">${c.state === 'done' ? '✓ ' + esc(c.result) : 'Not done'}</p>`}`;
+    if (c.state !== 'open') return;
+    const act = async dismiss => {
+      const said = box.querySelector('.said'), all = box.querySelectorAll('button'); all.forEach(b => b.disabled = true); said.hidden = true;
+      try {
+        const res = await fetch('/api/chat/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: convId, card_id: c.id, dismiss})}), d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.detail || "Couldn't do that. Try again.");
+        drawOffer(box, d, true);
+      } catch (e) { said.textContent = e.message; said.hidden = false; all.forEach(b => b.disabled = false); }
+    };
+    box.querySelector('.yes').onclick = () => act(false); box.querySelector('.no').onclick = () => act(true);
+  }
+  function addCard(r, c, ready) {
+    const box = el('section', 'cd' + (c.sport ? ' s-' + c.sport : ''));
+    r.querySelector(c.type === 'action' ? '.offers' : '.cards').append(box);
+    try { if (c.type === 'chart') drawData(box, c); else if (c.type === 'action') { drawOffer(box, c, ready); (r.offers ||= []).push([box, c]); } else box.innerHTML = cardHtml(c); }
+    catch (e) { console.error(e); box.remove(); }
+  }
+  function addNext(r, list) {
+    document.querySelectorAll('.next').forEach(n => n.remove());
+    if (!list?.length) return;
+    const row = el('div', 'next'); row.append(...list.map(q => { const b = el('button', '', q); b.onclick = () => send(q); return b; })); r.append(row);
+  }
 
   // ── Scrolling: follow the answer unless they've scrolled up to read ──
   let follow = true;
   const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
   scroller.addEventListener('scroll', () => { follow = atEnd(); $('latest').hidden = follow || messages.hidden; });
-  const toEnd = force => { if (force) follow = true; if (follow) scroller.scrollTop = scroller.scrollHeight; };
-  $('latest').onclick = () => toEnd(true);
+  // Stops with their question at the top, so a long answer is read from its start.
+  const toEnd = force => {
+    if (force) follow = true; if (!follow) return;
+    const asked = [...messages.querySelectorAll('.you, .pics')].at(-1), q = asked?.previousElementSibling?.matches('.pics') ? asked.previousElementSibling : asked;
+    scroller.scrollTop = Math.min(scroller.scrollHeight, q ? scroller.scrollTop + q.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12 : Infinity);
+  };
+  $('latest').onclick = () => { follow = true; scroller.scrollTop = scroller.scrollHeight; };
 
   // ── Messages ──
   function view(chatting) { $('start').hidden = chatting; messages.hidden = !chatting; if (!chatting) { messages.replaceChildren(); $('title').textContent = 'Coach'; $('latest').hidden = true; } }
-  function addYou(text) { view(true); messages.append(el('div', 'you', text)); }
-  function addReply(md) {
-    const r = el('div', 'reply'), body = el('div', 'md'); r.append(body); messages.append(r);
-    if (md) { render(body, md); addCopy(r, md); }
+  const photoUrl = id => `/api/chat/photo/${encodeURIComponent(convId)}/${encodeURIComponent(id)}`;
+  function addYou(text, photos) {
+    view(true);
+    if (photos?.length) { const p = el('div', 'pics'); p.append(...photos.map(x => { const i = el('img'); i.src = x.src || photoUrl(x); i.alt = 'Photo you sent'; i.onload = () => toEnd(); return i; })); messages.append(p); }
+    if (text) messages.append(el('div', 'you', text));
+  }
+  function addReply(md, cards) {
+    const r = el('div', 'reply'), body = el('div', 'md'); r.append(el('div', 'cards'), body, el('div', 'cards offers')); messages.append(r);
+    if (md) render(body, md);
+    (cards || []).forEach(c => addCard(r, c, true));
+    if (md) addCopy(r, md);
     return r;
   }
   function addCopy(r, md) {
@@ -182,26 +302,29 @@
   }
 
   const STEPS = {
-    query_garmin_data: 'Looking through your Garmin data', get_recent_activities: 'Looking at your recent sessions', get_recent_stats: 'Reading your last few days',
+    query_garmin_data: 'Looking through your Garmin data', show_chart: 'Drawing your chart', show_card: 'Pulling that up', offer_calendar_event: 'Finding a slot', offer_week_changes: 'Rearranging your week', get_week_plan: 'Looking at your next two weeks', offer_session_change: 'Working out the change', offer_session_done: 'Finding the session', offer_food_log: 'Adding up the plate', offer_sore_spot_log: 'Noting that down',
+    get_week_review: 'Looking back at your week', get_sleep_patterns: 'Looking for patterns in your sleep', get_check_ins: 'Reading your check-ins', get_recent_activities: 'Looking at your recent sessions', get_recent_stats: 'Reading your last few days',
     get_intraday_stats: "Checking today's numbers", get_training_load: 'Adding up your training', get_weekly_summary: 'Adding up your weeks', get_body_composition_trend: 'Checking your weight trend',
-    list_calendar_events: 'Checking your calendar', create_training_event: 'Adding it to your calendar', delete_calendar_event: 'Removing it from your calendar', link_session_calendar_event: 'Updating your calendar',
+    list_calendar_events: 'Checking your calendar', delete_calendar_event: 'Removing it from your calendar',
     get_coaching_log: 'Remembering what we said before', get_daily_readiness: 'Checking how ready you are today', get_race_season: 'Looking at your race season', get_training_plan: 'Opening your training plan',
-    get_plan_progress: 'Checking your plan progress', suggest_next_session: 'Choosing your next session', get_weather_forecast: 'Checking the weather', mark_session_complete: 'Marking it done', adjust_session: 'Changing your plan', create_training_plan: 'Building your plan',
+    get_plan_progress: 'Checking your plan progress', get_weather_forecast: 'Checking the weather', create_training_plan: 'Building your plan',
   };
 
-  async function send(text, isRetry) {
+  async function send(text, retry) {
     text = text.trim();
-    if (!text || running) return;
+    if (running || pics.some(p => p.up)) return;
+    const photos = retry || pics.splice(0); if (!retry) drawTray();
+    if (!text && !photos.length) return;
     const first = !convId;
-    if (first) { convId = crypto.randomUUID(); history.replaceState(null, '', '/chat?c=' + convId); $('title').textContent = text; }
-    if (!isRetry) addYou(text);
-    const r = addReply(), body = r.firstChild, step = el('div', 'step'), label = el('span', '', 'Thinking');
+    ensureId(); if (first || $('title').textContent === 'Coach') $('title').textContent = text || 'Photo';
+    if (!retry) addYou(text, photos);
+    addNext(); const r = addReply(), body = r.children[1], step = el('div', 'step'), label = el('span', '', 'Thinking');
     step.append(el('i'), label); r.append(step); toEnd(true);
     const ctl = running = new AbortController(); setButton();
-    let md = '', queued = false, finished = false;
+    let md = '', next = [], queued = false, finished = false;
     const paint = () => { queued = false; if (!finished) { render(body, md, true); toEnd(); } };
     try {
-      const res = await fetch('/chat/stream', {method: 'POST', signal: ctl.signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: text, session_id: convId})});
+      const res = await fetch('/chat/stream', {method: 'POST', signal: ctl.signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: text, session_id: convId, photos: photos.map(p => p.id)})});
       if (res.status === 401) { location.href = '/login'; return; }
       if (!res.ok) throw new Error();
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -215,12 +338,13 @@
           if (e.type === 'tool_start') { md = ''; body.replaceChildren(); step.hidden = false; label.textContent = STEPS[e.name] || 'Working on it'; toEnd(); }
           else if (e.type === 'tool_done') label.textContent = 'Putting it together';
           else if (e.type === 'delta') { md += e.text; step.hidden = true; if (!queued) { queued = true; requestAnimationFrame(paint); } }
-          else if (e.type === 'done') { md = e.response; finished = true; }
+          else if (e.type === 'card') { addCard(r, e.card, false); toEnd(); }
+          else if (e.type === 'done') { md = e.response; next = e.next || []; finished = true; }
           else if (e.type === 'error') throw new Error();
         }
       }
       if (!finished) throw new Error();
-      render(body, md); addCopy(r, md);
+      render(body, md); if (md) addCopy(r, md); addNext(r, next);
     } catch (err) {
       finished = true;
       if (!ctl.signal.aborted) console.error('Coach reply failed', err);
@@ -229,22 +353,52 @@
         r.append(el('div', 'oops', 'Stopped.'));
       } else {
         const row = el('div', 'oops', "That didn't go through."), again = el('button', '', 'Try again');
-        again.onclick = () => { if (running) return; r.remove(); send(text, true); };
-        row.append(again); body.replaceChildren(); r.append(row);
+        again.onclick = () => { if (running) return; r.remove(); send(text, photos); };
+        row.append(again); r.replaceChildren(row);
       }
     } finally {
-      step.remove(); if (running === ctl) running = null; setButton(); toEnd();
+      step.remove(); (r.offers || []).forEach(([b, c]) => drawOffer(b, c, true)); if (running === ctl) running = null; setButton(); toEnd();
       if (desk) input.focus();
     }
   }
 
+  // ── Photos: shrunk on the phone, which also drops the location, then uploaded while they type ──
+  function ensureId() { if (!convId) { convId = crypto.randomUUID(); history.replaceState(null, '', '/chat?c=' + convId); } }
+  const trayMsg = t => { $('tray-msg').textContent = t || ''; $('tray-msg').hidden = !t; };
+  function drawTray() {
+    $('tray').hidden = !pics.length;
+    $('tray').replaceChildren(...pics.map(p => { const d = el('div', 'pic' + (p.up ? ' up' : '')), i = el('img'), x = el('button'); i.src = p.src; i.alt = p.up ? 'Photo, uploading' : 'Photo, ready'; x.innerHTML = ICON.x; x.setAttribute('aria-label', 'Remove photo'); x.onclick = () => { pics.splice(pics.indexOf(p), 1); drawTray(); }; d.append(i, x); return d; }));
+    setButton();
+  }
+  async function shrink(file) {
+    const img = await createImageBitmap(file, {imageOrientation: 'from-image'}), k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = el('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error()), 'image/jpeg', 0.85));
+  }
+  async function addPhotos(files) {
+    trayMsg(''); ensureId(); const mine = convId;
+    const room = 4 - pics.length; if (files.length > room) trayMsg('Four photos is the most in one message.');
+    await Promise.all([...files].slice(0, room).map(async f => {
+      const p = {src: URL.createObjectURL(f), up: true}; pics.push(p); drawTray();
+      try {
+        const form = new FormData(); form.append('session_id', mine); form.append('file', await shrink(f), 'photo.jpg');
+        const res = await fetch('/api/chat/photo', {method: 'POST', body: form}), d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.detail);
+        p.id = d.id; p.up = false;
+      } catch (e) { if (pics.includes(p)) { pics.splice(pics.indexOf(p), 1); trayMsg(e.message || "That photo couldn't be read. Try another."); } }
+      drawTray();
+    }));
+  }
+  $('cam').onclick = () => $('file').click();
+  $('file').onchange = e => { addPhotos([...e.target.files]); e.target.value = ''; };
+  input.addEventListener('paste', e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); addPhotos(f); } });
+
   // ── Composer ──
   function setButton() {
     const b = $('send'); b.innerHTML = running ? ICON.stop : ICON.send;
-    b.setAttribute('aria-label', running ? 'Stop' : 'Send'); b.disabled = !running && !input.value.trim();
+    b.setAttribute('aria-label', running ? 'Stop' : 'Send'); b.disabled = !running && (pics.some(p => p.up) || !input.value.trim() && !pics.length);
   }
   const fit = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; setButton(); };
-  function submit() { const t = input.value; if (!t.trim() || running) return; input.value = ''; fit(); send(t); }
+  function submit() { const t = input.value; if (!t.trim() && !pics.length || running || pics.some(p => p.up)) return; input.value = ''; send(t); fit(); }
   input.addEventListener('input', fit);
   // Hide the tab bar while typing. It comes back a moment after the box loses focus:
   // straight away would shift the page under the finger and the tap would miss.
@@ -258,21 +412,24 @@
 
   // ── Start screen: suggestions fit the page they came from and the day they're having ──
   const ASKS = {
-    goals: ["How's my week going against my goals?", 'Plan the rest of my week', "What's the one habit to work on this week?", 'How far am I from my weight goal?'],
-    checkin: ['What should I do today, given how I feel?', 'How did I recover last night?', 'Make today easier', 'What should tomorrow look like?'],
-    training: ['What should I do today?', 'Plan the rest of my week', "How's my running building up?", 'Am I on track for my next race?'],
-    food: ["What should I eat around today's training?", 'Give me three easy high-protein dinners', 'What should I eat on a rest day?', 'How do I stop snacking in the evening?'],
-    health: ['How have I been sleeping lately?', 'Is my weight moving the right way?', 'Am I recovering well enough?', 'What would help my sleep most?'],
+    goals: ["How's my week going?", 'Am I on track for my races?', 'Is my weight coming down?', 'Plan my week around my diary'],
+    checkin: ['What should I do today, given how I feel?', 'How did I sleep last night?', 'Make today easier', 'What should tomorrow look like?'],
+    training: ['What should I do today?', 'Plan my week around my diary', 'Swap my long ride to the other weekend day', "I've got a big dinner coming up"],
+    race: ['Will I be ready for my next race?', 'Show me the build-up to race day', 'What should I eat during a long race?', "What's holding me back most?"],
+    food: ['How much have I got left to eat today?', 'Give me three easy high-protein dinners', "What should I eat around today's training?", 'How do my calories compare with what I burn?'],
+    health: ['How have I been sleeping lately?', "What's affecting my sleep?", 'Is my resting heart rate improving?', 'Is my weight moving the right way?'],
+    review: ['What went well last week?', 'Help me with my one change this week', 'How does my training compare with last month?', "How's my mood been?"],
   };
   const from = params.get('from') || '';
-  const area = /^\/(training|season|running|cycling|strength)/.test(from) ? 'training' : from.startsWith('/calories') ? 'food' : /^\/(health|mind|skin)/.test(from) ? 'health' : from.startsWith('/checkin') ? 'checkin' : 'goals';
-  function drawAsks(list) { $('asks').replaceChildren(...list.map(q => { const b = el('button', 'ask', q); b.onclick = () => send(q); return b; })); }
+  const area = /^\/(season|race)/.test(from) ? 'race' : /^\/(training|running|cycling|strength)/.test(from) ? 'training' : from.startsWith('/calories') ? 'food' : from.startsWith('/review') ? 'review' : /^\/(health|mind|skin)/.test(from) ? 'health' : from.startsWith('/checkin') ? 'checkin' : 'goals';
+  function drawAsks(list) {
+    const pic = el('button', 'ask', area === 'food' ? '📷 Check a meal' : '📷 Send a photo of a meal, kit or race info'); pic.onclick = () => $('file').click();
+    $('asks').replaceChildren(...list.map(q => { const b = el('button', 'ask', q); b.onclick = () => send(q); return b; }), pic);
+  }
   drawAsks(ASKS[area]);
-  async function loadNow() {
-    const res = await fetch('/api/today'); if (!res.ok) return;
-    const d = await res.json(), todo = [...d.sessions.filter(s => s.status !== 'completed'), ...d.extras], pain = (d.body?.niggles || [])[0];
-    $('now').textContent = `${d.readiness.headline}. ${todo.length ? `On for today: ${todo.map(s => s.title).join(', then ')}.` : d.done.length ? "Today's training is done." : 'Nothing planned today.'}`;
-    if (pain) drawAsks([`My ${pain.area} hurts. What can I still do?`, ...ASKS[area].slice(0, 3)]);
+  async function loadGlance() {
+    const res = await fetch('/api/chat/card/' + ({food: 'food', race: 'race', training: 'week', review: 'week_review', health: 'last_night'}[area] || 'today')); if (!res.ok) return;
+    const box = el('section', 'cd'); box.innerHTML = cardHtml(await res.json()); $('glance').replaceChildren(box);
   }
 
   // ── Past conversations ──
@@ -323,14 +480,14 @@
       if (!res.ok) throw 0;
       const d = await res.json(); if (mine !== ticket) return;
       messages.replaceChildren(); $('title').textContent = d.title;
-      d.messages.forEach(m => m.role === 'user' ? addYou(m.content) : addReply(m.content));
+      d.messages.forEach((m, i) => { if (m.role === 'user') addYou(m.content, m.photos); else { const r = addReply(m.content, m.cards); if (i === d.messages.length - 1) addNext(r, m.next); } });
       toEnd(true);
     } catch (_) {
       if (mine !== ticket) return;
       const row = el('div', 'oops', "Couldn't load this conversation."), again = el('button', '', 'Try again'); again.onclick = () => load(id, title); row.append(again); messages.replaceChildren(row);
     }
   }
-  function fresh() { running?.abort(); ticket++; convId = null; history.replaceState(null, '', '/chat'); view(false); if (desk) input.focus(); }
+  function fresh() { running?.abort(); ticket++; convId = null; pics.splice(0); drawTray(); trayMsg(''); history.replaceState(null, '', '/chat'); view(false); if (desk) input.focus(); }
 
   $('new').onclick = fresh;
   $('show-past').onclick = () => { $('past').showModal(); drawPast(); };
@@ -338,6 +495,7 @@
   $('past').onclick = e => { if (e.target === $('past')) $('past').close(); };
   setButton();
   if (params.get('c')) load(params.get('c')); else if (desk) input.focus();
-  loadNow().catch(() => {});
+  if (!params.get('c') && params.get('ask')) { input.value = params.get('ask').slice(0, 300); fit(); setButton(); }  // filled in, never sent for them
+  if (!params.get('c')) loadGlance().catch(() => {});
 </script>
 {% endblock %}

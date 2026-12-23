@@ -39,6 +39,7 @@ DEFAULTS: dict[str, Any] = {
         "lat": 51.4571,
         "lon": -0.2158,
     },
+    "commute_days": [0, 1],  # weekdays usually cycled to work, 0 is Monday
     "reminders": {
         "morning_checkin_enabled": False,
         "morning_checkin_time": "07:30",

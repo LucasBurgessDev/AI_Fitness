@@ -27,6 +27,7 @@ _BODY_LOG_KEEP_DAYS = 400
 
 DEFAULTS: dict[str, Any] = {
     "races": [],     # see app.py's _clean_race for the shape
+    "week": {},      # {"days": {date: {"commute", "event"}}, "set": {monday: [sessions]}}, see arrange.py
     "body_log": {},  # {"YYYY-MM-DD": {"legs", "ill", "niggles": [{"area", "pain"}], "note"}}
 }
 
@@ -115,6 +116,12 @@ def update(mutate: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
             _cache_ts = time.monotonic()
             return copy.deepcopy(data)
     raise RuntimeError("unreachable")
+
+
+def invalidate_cache() -> None:
+    """Make the next load() read the saved copy."""
+    global _cache_ts
+    _cache_ts = float("-inf")
 
 
 def claim_once(item: str) -> bool:

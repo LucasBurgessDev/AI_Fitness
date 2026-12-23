@@ -32,7 +32,7 @@ def morning(day: dict[str, Any], log: dict[str, Any]) -> Message:
     return "Morning check-in 🌅", f"{_because(day)}How do you feel? It settles today's plan.", "/checkin?t=morning"
 
 
-def training(day: dict[str, Any], log: dict[str, Any], weather: str = "") -> Message:
+def training(day: dict[str, Any], log: dict[str, Any]) -> Message:
     ready = day["readiness"]
     if ready["verdict"] == "rest":
         return f"{ready['headline']} 🛌", ready["advice"], "/training"
@@ -44,8 +44,6 @@ def training(day: dict[str, Any], log: dict[str, Any], weather: str = "") -> Mes
     title = first["title"] + (f", {mins} min" if mins and " min" not in first["title"] else "")
     body = _because(day) if ready["verdict"] in ("go", "ease") else ""
     body += first.get("note") or ("Keep this one easy." if ready["verdict"] == "ease" else "")
-    if weather and first.get("sport") == "ride":
-        body = f"{body.strip()} {weather.rstrip('.')}."
     if len(todo) > 1:
         body = f"{body.strip()} Then: {todo[1]['title']}."
     return title, body.strip() or "Tap for the details.", "/training"
