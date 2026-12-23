@@ -138,6 +138,9 @@ _OUTLOOK_TTL_S, _FAILED_TTL_S = 1800, 120
 _outlooks: dict[tuple, tuple[float, dict]] = {}
 
 
+_ICONS = ((1, "☀️"), (2, "⛅"), (3, "☁️"), (48, "🌫️"), (67, "🌧️"), (77, "🌨️"), (82, "🌦️"), (86, "🌨️"), (99, "⛈️"))
+
+
 def _hour_name(h: int) -> str:
     return "noon" if h == 12 else f"{(h - 1) % 12 + 1} {'am' if h < 12 else 'pm'}"
 
@@ -166,8 +169,9 @@ def judge(hours: list[dict], working: bool) -> Optional[dict]:
     bad = [(h, w) for h in every if (w := _why(h))]
     danger = {"storm": "Thunderstorms about, so check before you run.", "ice": "It could be icy, so watch your footing."}
     found = {w for _, w in bad}
+    code = max(h["code"] for h in every)
     out = {"state": "good", "text": "Fine for riding", "danger": next((danger[k] for k in ("storm", "ice") if k in found), ""),
-           "code": max((h["code"] for h in every), default=0), "low": min(h["temp"] for h in every if h["temp"] is not None) if any(h["temp"] is not None for h in every) else None,
+           "icon": next((i for to, i in _ICONS if code <= to), "🌡️"), "low": min(h["temp"] for h in every if h["temp"] is not None) if any(h["temp"] is not None for h in every) else None,
            "high": max((h["temp"] for h in every if h["temp"] is not None), default=None),
            "to_work": next((w for h, w in bad if h["hour"] == 8), ""), "home": next((w for h, w in bad if h["hour"] in (17, 18)), "")}
     if not bad:

@@ -200,6 +200,25 @@ def test_grim_rides_go_indoors_and_runs_stay_put():
     assert ar.with_weather([ride], {}, today, True) == [ride]
 
 
+def test_the_long_ride_picks_the_better_day_and_the_run_takes_the_rain():
+    first = {s["kind"]: s for s in week() if s["date"] in ("2027-01-16", "2027-01-17")}
+    grim_day = first["ride"]["date"]
+    other = "2027-01-17" if grim_day == "2027-01-16" else "2027-01-16"
+    look = {(MON + timedelta(days=i)).isoformat(): GRIM for i in range(7)} | {other: GOOD}
+    build = lambda outlook, life=LIFE: ar.upcoming(MON, [], ar.build(MON, [], ACTS, RACES, True, life, outlook))
+    new = build(look)
+    ride = long_ride(new)
+    assert ride["date"] == other and "rather than" in ride["moved"]
+    runs = sorted(date.fromisoformat(s["date"]) for s in new if s["kind"] == "run" and s["date"] < "2027-01-18")
+    assert all((b - a).days > 1 for a, b in zip(runs, runs[1:]))
+    assert len([s for s in new if s["date"] < "2027-01-18"]) == len([s for s in week() if s["date"] < "2027-01-18"])
+    assert "rather than" in next(s for s in ar.with_weather(new, look, MON, True) if s["id"] == ride["id"])["note"]
+    # nowhere better: it stays, and a week they arranged is never shuffled
+    assert long_ride(build({k: GRIM for k in look}))["date"] == grim_day
+    kept = propose([{"action": "change", "session_id": long_ride(week())["id"], "minutes": 60}])["life"]
+    assert [s["date"] for s in build(look, kept)][:4] == [s["date"] for s in week(life=kept)][:4]
+
+
 # ── Offering and saving ──
 
 @pytest.fixture

@@ -165,8 +165,8 @@ long session to Sunday" or "I'm out for a big dinner on Friday". Always:
 - **No time or away:** record `busy` or `away` and move that day's session if there's a good
   gap. If there isn't, let it go. One missed session changes nothing.
 - **Weather:** `riding_weather` covers the hours they have free. They don't like riding in
-  grim weather, so on a grim day a ride goes on the indoor trainer, or swaps with a better
-  day. They don't mind running in bad weather: never move or cancel a run for rain or wind,
+  grim weather. The app already puts its own rides on the better days; a Garmin ride, or one
+  with no better day, goes on the indoor trainer or swaps. They don't mind running in bad weather: never move or cancel a run for rain or wind,
   only for ice or storms.
 - **Cycling to work:** they usually ride in on {commute_days}, about 10 km each way. The app
   already plans around that. When they say they are or aren't riding in on a day, or are off

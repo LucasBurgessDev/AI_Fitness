@@ -72,8 +72,10 @@ def event(d: date, life: dict) -> Optional[dict]:
 
 # ── The next two weeks ───────────────────────────────────────────────────────
 
-def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], can_run: bool, life: dict) -> list[dict]:
-    """This week and next: stage, targets, what's done and the app's own sessions."""
+def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], can_run: bool, life: dict,
+          outlook: Optional[dict] = None) -> list[dict]:
+    """This week and next: stage, targets, what's done and the app's own sessions. With a
+    forecast (see weather.outlook), the app's rides avoid the grim days."""
     window, this_monday = du.season_window(today), monday_of(today)
     work = du.commute_ids(acts, life.get("commute_days") or [])
     out = []
@@ -96,9 +98,47 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
                 taken = {s["date"] for s in plan if s["session_type"] != "rest" and s.get("status") == "pending"}
                 taken |= du.rest_days_chosen(plan) | blocked | {r["date"] for r in races}
                 week["suggestions"] = race_ready.stretch(week["suggestions"], race_ready.this_week(acts, races, start), start, taken)
+            fixed = {s["date"] for s in plan if s["session_type"] != "rest"} | du.rest_days_chosen(plan) | blocked | {r["date"] for r in races}
+            ran = {str(a["date"])[:10] for a in acts if du.sport(a["activity_type"]) == "run"}
+            trained = {str(a["date"])[:10] for a in acts if a.get("activity_id") not in work}
+            week["suggestions"] = dodge(week["suggestions"], outlook or {}, days, start, fixed | riding | trained, ran | {
+                s["date"] for s in plan if s["session_type"] != "rest" and du.session_sport(s) == "run"})
             week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
         out.append({**week, "monday": monday.isoformat(), "start": start.isoformat(), "phase": phase, "arranged": kept is not None})
     return out
+
+
+def dodge(sessions: list[dict], outlook: dict, days: list[date], start: date, fixed: set[str], runs: set[str]) -> list[dict]:
+    """Put the app's rides on days fit for riding. A ride on a grim day goes to a better
+    one, swapping with a run if there's one there, since runs don't mind the rain. Days
+    in `fixed` are left alone, and runs still never land back to back."""
+    out = [dict(s) for s in sessions]
+    for ride in sorted((s for s in out if s["kind"] in ("ride", "brick") and s["title"] != "Run off the bike"), key=lambda s: -s["minutes"]):
+        old = ride["date"]
+        if (outlook.get(old) or {}).get("state") != "grim" or old in fixed:
+            continue
+        options = []
+        for d in days:
+            iso = d.isoformat()
+            w = outlook.get(iso)
+            if d < start or iso == old or iso in fixed or not w or w["state"] == "grim" or (d.weekday() < 5 and ride["minutes"] > 90):
+                continue
+            there = [s for s in out if s["date"] == iso and s["kind"] != "strength"]
+            if any(s["kind"] != "run" for s in there):
+                continue
+            after = runs | {s["date"] for s in out if s["kind"] in ("run", "brick") and s not in there and s is not ride}
+            landing = ([old] if there else []) + ([iso] if ride["kind"] == "brick" else [])
+            if any((du._d(x) + timedelta(days=o)).isoformat() in after for x in landing for o in (-1, 1)):
+                continue
+            weekend = du._d(old).weekday() >= 5
+            options.append((weekend and d.weekday() < 5, w["state"] != "good", bool(there), abs((d - du._d(old)).days), iso, there))
+        if options:
+            *_, iso, there = min(options, key=lambda o: o[:5])
+            reason = outlook[old]["text"][0].lower() + outlook[old]["text"][1:]
+            for s in there:
+                s["date"] = old
+            ride.update(date=iso, moved=f"Here rather than {_name(old)}: {reason}.")
+    return sorted(out, key=lambda s: s["date"])
 
 
 def kind_of(s: dict) -> str:
@@ -147,12 +187,12 @@ def run_cap(acts: list[dict], today: date) -> int:
 
 
 def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], can_run: bool, life: dict,
-            changes: list[dict]) -> dict:
+            changes: list[dict], outlook: Optional[dict] = None) -> dict:
     """Work out what `changes` would do, without doing it. Raises ValueError with a
     reason when one of them can't or shouldn't be done."""
     if not changes:
         raise ValueError("Say what to change.")
-    before = build(today, plan, acts, races, can_run, life)
+    before = build(today, plan, acts, races, can_run, life, outlook)
     old = upcoming(today, plan, before)
     plan, life = [dict(s) for s in plan], copy.deepcopy(life)
     days, kept = life.setdefault("days", {}), life.setdefault("set", {})
@@ -261,12 +301,12 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
             raise ValueError("action is one of: move, change, remove, add, event, commute, no_commute, reset")
 
     for m in touched:
-        kept[m] = sorted(lists[m], key=lambda s: s["date"])
+        kept[m] = sorted(({k: v for k, v in s.items() if k != "moved"} for s in lists[m]), key=lambda s: s["date"])
     recent = (today - timedelta(days=21)).isoformat()
     for box in (days, kept):
         for k in [k for k in box if k < recent or not box[k] and box is days]:
             del box[k]
-    after = build(today, plan, acts, races, can_run, life)
+    after = build(today, plan, acts, races, can_run, life, outlook)
     new = upcoming(today, plan, after)
     if garmin:
         notes.append("Garmin's own calendar and your watch won't change.")
@@ -365,8 +405,9 @@ def with_weather(sessions: list[dict], outlook: dict, today: date, trainer: bool
     rides = {s["date"] for s in sessions if kind_of(s) in ("ride", "brick")}
     for s in sessions:
         w, kind = outlook.get(s["date"]), kind_of(s)
-        note = ""
         s = dict(s)
+        moved = s.pop("moved", "")
+        note = ""
         if not w or s.get("status") == "completed" or kind == "strength":
             out.append(s)
             continue
@@ -394,6 +435,7 @@ def with_weather(sessions: list[dict], outlook: dict, today: date, trainer: bool
                 note = f"{w['text']}. Best moved or skipped.{swap}"
         elif w["state"] == "window":
             note = f"{w['text']}."
+        note = " ".join(x for x in (moved, note) if x)
         if note:
             s["note"] = f"{s['note']} {note}" if s.get("note") and not s["note"].startswith("Garmin:") else note
             s["weather"] = True

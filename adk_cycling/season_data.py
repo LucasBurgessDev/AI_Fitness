@@ -199,7 +199,7 @@ def _day_extras(days: list[dict], life: dict, outlook: dict) -> list[dict]:
     for d in days:
         w, on = outlook.get(d["date"]), date.fromisoformat(d["date"])
         d["event"] = arrange.event(on, life)
-        d["weather"] = {k: w[k] for k in ("state", "text", "code", "low", "high")} if w else None
+        d["weather"] = {k: w[k] for k in ("state", "text", "icon", "low", "high")} if w else None
         for i in d["items"]:
             if i["state"] == "commute" and w and (w["to_work"] or w["home"]):
                 when = "both ways" if w["to_work"] and w["home"] else "on the way in" if w["to_work"] else "on the way home"
@@ -221,7 +221,7 @@ def get_today() -> dict[str, Any]:
             outlook, trainer = {}, False
     races, log, life, ready = x["season"]["races"], x["season"]["body_log"], x["life"], x["ready"]
     acts, stats, sessions = x["acts"], x["stats"], x["plan"]
-    this, after = arrange.build(today, sessions, acts, races, ready["can_run"], life)
+    this, after = arrange.build(today, sessions, acts, races, ready["can_run"], life, outlook)
     phase = this["phase"]
     show = lambda rows: arrange.with_weather(rows, outlook, today, trainer)
 
@@ -258,6 +258,7 @@ def get_today() -> dict[str, Any]:
         "week": {**this, "days": _day_extras(du.week_days(today, settled + upcoming, acts, show(this["suggestions"]), planned + extras, riding, work), life, outlook)},
         "next_week": {**after, "days": _day_extras(du.week_days(monday, upcoming, [], show(after["suggestions"]), first, riding, work), life, outlook)},
         "event": on or None,
+        "forecast": [{"date": d, **{k: w[k] for k in ("state", "text", "icon", "low", "high")}} for d, w in sorted(outlook.items())],
         "commute_days": life["commute_days"],
         "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight, on["label"] if on.get("kind") == "big_meal" else ""),
         "weight": weight,
@@ -278,7 +279,7 @@ def get_week_plan() -> dict[str, Any]:
     x = _week_inputs()
     today, life = x["today"], x["life"]
     outlook, trainer = _outlook()
-    weeks = arrange.build(today, x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], life)
+    weeks = arrange.build(today, x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], life, outlook)
     todo = arrange.upcoming(today, x["plan"], weeks)
     shown = {s["id"]: s for s in arrange.with_weather(todo, outlook, today, trainer)}
     work = du.commute_ids(x["acts"], life["commute_days"])
@@ -306,8 +307,9 @@ def get_week_plan() -> dict[str, Any]:
 
 def propose_week(changes: list[dict]) -> dict[str, Any]:
     x = _week_inputs()
-    was = arrange.upcoming(x["today"], x["plan"], arrange.build(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"]))
-    return {**arrange.propose(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"], changes),
+    outlook, _trainer = _outlook()
+    was = arrange.upcoming(x["today"], x["plan"], arrange.build(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"], outlook))
+    return {**arrange.propose(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"], changes, outlook),
             "base": arrange.fingerprint(was, x["life"]), "plan_was": x["plan"]}
 
 

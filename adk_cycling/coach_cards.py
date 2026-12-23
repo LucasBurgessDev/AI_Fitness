@@ -307,9 +307,6 @@ def patterns_card(_: str) -> dict:
     return _new("card", title="What goes with a good night", rows=rows, note="Links, not proof of cause.", link={"href": "/mind", "text": "Mind"})
 
 
-ICONS = ((0, 1, "☀️"), (2, 2, "⛅"), (3, 3, "☁️"), (45, 48, "🌫️"), (51, 67, "🌧️"), (71, 77, "🌨️"), (80, 82, "🌦️"), (85, 86, "🌨️"), (95, 99, "⛈️"))
-
-
 def weather_card(_: str) -> dict:
     """The next week, judged for riding in the hours they have free."""
     import profile as profile_store
@@ -317,7 +314,7 @@ def weather_card(_: str) -> dict:
     if not outlook:
         raise ValueError("The forecast isn't available right now. Check there's a location in Settings.")
     tones = {"good": "green", "window": "amber", "grim": "red"}
-    rows = [{"title": f"{next((i for a, b, i in ICONS if a <= w['code'] <= b), '🌡️')} {_day(d, '%A')}", "tone": tones[w["state"]],
+    rows = [{"title": f"{w['icon']} {_day(d, '%A')}", "tone": tones[w["state"]],
              "text": w["text"], "value": f"{w['low']:.0f} to {w['high']:.0f}°" if w["low"] is not None else ""} for d, w in list(outlook.items())[:5]]
     return _new("card", title="Riding weather", sub=(profile_store.load().get("location") or {}).get("place_name", ""), rows=rows,
                 note="Work days only count before and after work.")
