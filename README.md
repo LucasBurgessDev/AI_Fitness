@@ -116,7 +116,7 @@ All BigQuery query results are cached in-process inside the `cycling-coach` Clou
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.12+
 - A Garmin Connect account
 - A GCP project with billing enabled
 - `gcloud` CLI authenticated (`gcloud auth application-default login`)
