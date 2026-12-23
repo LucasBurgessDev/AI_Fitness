@@ -126,6 +126,8 @@ def run(email: str, action: dict) -> str:
     if kind == "week":
         import season_data
         season_data.save_week(a["changes"], a["base"])
+        import garmin_send
+        garmin_send.ask()
         return "Your week is updated"
     if kind == "session_change":  # offers from before offer_week_changes existed
         import agent

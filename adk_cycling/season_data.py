@@ -285,6 +285,20 @@ def get_today() -> dict[str, Any]:
     }
 
 
+def app_sessions(days: int) -> tuple[list[dict], set[str]]:
+    """The app's own sessions from today, as they'd be done: today's follow how they are
+    today. Also the sports already done today. For garmin_send.py."""
+    x = _week_inputs()
+    today, iso = x["today"], x["today"].isoformat()
+    outlook, _trainer = _outlook()
+    weeks = arrange.build(today, x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"], outlook)
+    mine = [s for w in weeks for s in w["suggestions"] if s["date"] <= (today + timedelta(days=days)).isoformat()]
+    now = du.adapt_sessions([s for s in mine if s["date"] == iso], x["ready"])
+    work = du.commute_ids(x["acts"], x["life"]["commute_days"])
+    done = {du.sport(a["activity_type"]) for a in x["acts"] if str(a["date"])[:10] == iso and a.get("activity_id") not in work}
+    return [s for s in now if s["kind"] not in done] + [s for s in mine if s["date"] > iso], done
+
+
 def get_week_plan() -> dict[str, Any]:
     """Both weeks for the coach: every session as saved (before today's readiness or the
     weather changes how it's shown), with the ids needed to move it."""
