@@ -467,7 +467,7 @@ def body_facts(stats: list[dict], today: date, evening: bool = False) -> list[di
         add("Sleep", f"{slept:.1f} h", f"usual {u:.1f}" if u else "", slept < SLEEP_EASE_H, slept < 6.5)
     if now:
         # Running down during the day is normal, so the colour follows the overnight charge.
-        add("Battery", f"{now:.0f}", f"from {high:.0f}" if high else "",
+        add("Battery", f"{now:.0f}", f"from {high:.0f}" if high and high > now else "on waking" if high else "",
             bool(slept and high and high < CHARGE_EASE), bool(slept and high and high < 60))
     hrv = hrv_vs_usual(latest, history)
     if hrv:
@@ -623,6 +623,11 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
     return out
 
 
+def rest_days_chosen(plan_sessions: list[dict]) -> set[str]:
+    """Days the user turned into rest. Nothing is suggested on them."""
+    return {s["date"] for s in plan_sessions if s.get("session_type") == "rest" and s.get("adjusted")}
+
+
 def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: list[dict],
               races: list[dict], can_run: bool = True) -> dict:
     """Garmin Coach covers one sport. Work out what this week still needs and place
@@ -648,14 +653,15 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
     run_days |= {s["date"] for s in planned if session_sport(s) == "run"} | race_days
 
     hard_days = {s["date"] for s in planned if s["session_type"] in HARD_SESSIONS} | race_days
-    busy = {s["date"] for s in planned} | trained | race_days
+    chosen_rest = rest_days_chosen(plan_sessions) & week
+    busy = {s["date"] for s in planned} | trained | race_days | chosen_rest
     left = {k: targets[k] - done[k] - sum(1 for s in planned if session_sport(s) == k)
             for k in ("run", "ride", "strength")}
     left["brick"] = targets["brick"] - done["brick"]
 
     free = [d for d in days if d >= today and d.isoformat() not in busy]
     # Leave a rest day unless one has already gone by.
-    if not any(d < today and d.isoformat() not in trained for d in days) and free:
+    if not chosen_rest and not any(d < today and d.isoformat() not in trained for d in days) and free:
         rest = next((d for d in free if (d + timedelta(days=1)).isoformat() in hard_days), free[0])
         free.remove(rest)
 
@@ -704,7 +710,7 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
             break
         if day == today and not can_run:
             continue
-        if iso in race_days or (day + timedelta(days=1)).isoformat() in hard_days:
+        if iso in race_days | chosen_rest or (day + timedelta(days=1)).isoformat() in hard_days:
             continue
         if any(x["kind"] == "strength" and abs((_d(x["date"]) - day).days) < 2 for x in out):
             continue

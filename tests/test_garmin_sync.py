@@ -80,3 +80,14 @@ def test_gym_does_not_complete_a_run_but_a_ride_still_substitutes():
 def test_cycling_intervals_match_a_ride():
     assert match([{"session_type": "intervals", "discipline": "cycling"}, RUN], ["running", "road_biking"]) == [
         ("completed", 1), ("completed", 0)]
+
+
+def test_changes_you_made_survive_a_resync(monkeypatch):
+    raw = {"training_plans": [plan(1, "cycling", [task("2027-02-01"), task("2027-02-02")])]}
+    first, second = sync(monkeypatch, raw)
+    mine = {**first, "title": "Rest day", "session_type": "rest", "target_duration_min": None, "adjusted": True}
+    booked = {**second, "title": "Old title", "calendar_event_id": "ev1"}
+    s = sync(monkeypatch, raw, {**plan_store.DEFAULTS, "active": True, "goal": {"goal_type": "garmin_coach"},
+                                "baseline": BASE, "sessions": [mine, booked]})
+    assert s[0] == mine
+    assert s[1] == {**second, "calendar_event_id": "ev1"}

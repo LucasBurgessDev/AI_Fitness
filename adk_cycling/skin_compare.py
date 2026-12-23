@@ -15,7 +15,7 @@ import logging
 
 LOGGER = logging.getLogger(__name__)
 
-_MODEL = "gemini-2.5-flash"
+_MODEL = "gemini-3.8-flash"
 
 _PROMPT = (
     "You are comparing two close-up photos of the same skin spot (mole, skin tag, "

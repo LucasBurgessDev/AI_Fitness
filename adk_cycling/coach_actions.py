@@ -1,0 +1,127 @@
+"""
+Things the coach can offer to do. Each offer is a card with a button; nothing changes
+until it's tapped. What runs is the offer as it was saved, not what the page sends back.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date, time
+from typing import Any
+from uuid import uuid4
+
+import duathlon as du
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _offer(kind: str, title: str, detail: str, button: str, args: dict[str, Any]) -> dict:
+    return {"id": uuid4().hex, "type": "action", "kind": kind, "title": title, "detail": detail, "button": button, "args": args, "state": "open"}
+
+
+def _nice(iso: str) -> str:
+    return date.fromisoformat(iso).strftime("%A %-d %B")
+
+
+def _plan_session(session_id: str = "", day: str = "") -> dict:
+    import plan_store
+    plan = plan_store.load()
+    if not plan.get("active"):
+        raise ValueError("There's no active training plan.")
+    found = [s for s in plan["sessions"] if (s["id"] == session_id if session_id else s["date"] == day and (s["session_type"] != "rest" or s.get("adjusted")))]
+    if not found:
+        raise ValueError("That isn't in the training plan. Suggestions from this app can't be changed; only plan sessions can.")
+    if len(found) > 1:
+        raise ValueError("More than one session that day. Pass session_id: " + "; ".join(f"{s['title']} = {s['id']}" for s in found))
+    return found[0]
+
+
+def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: str = "", session_id: str = "") -> dict:
+    day, start = date.fromisoformat(day).isoformat(), time.fromisoformat(start_time).strftime("%H:%M")
+    if not 5 <= int(minutes) <= 720:
+        raise ValueError("minutes must be between 5 and 720.")
+    if session_id:
+        _plan_session(session_id)
+    return _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min", "Add to calendar",
+                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id})
+
+
+def offer_session_change(day: str, title: str = "", minutes: int = 0, note: str = "", session_id: str = "") -> dict:
+    s = _plan_session(session_id, day)
+    if not title and not minutes:
+        raise ValueError("Give a new title or new minutes.")
+    was = s["title"] + (f", {s['target_duration_min']} min" if s.get("target_duration_min") else "")
+    if title.lower().startswith("rest"):
+        return _offer("session_change", "Rest day", f"{_nice(s['date'])}. Instead of: {was}", "Make it a rest day",
+                      {"day": s["date"], "title": "Rest day", "minutes": 0, "note": note, "session_id": s["id"]})
+    new = (title or s["title"]) + (f", {int(minutes or s.get('target_duration_min') or 0)} min" if minutes or s.get("target_duration_min") else "")
+    return _offer("session_change", new, f"{_nice(s['date'])}. Instead of: {was}", "Change it", {"day": s["date"], "title": title, "minutes": int(minutes), "note": note, "session_id": s["id"]})
+
+
+def offer_session_done(session_id: str, note: str = "") -> dict:
+    s = _plan_session(session_id)
+    return _offer("session_done", f"Mark as done: {s['title']}", _nice(s["date"]), "Mark as done", {"session_id": session_id, "note": note})
+
+
+def offer_food(what: str, calories: int, protein_g: int) -> dict:
+    """Calories normally come from MyFitnessPal, so the button only adds the protein it
+    doesn't pass on. Typing calories in here as well would replace MyFitnessPal's total."""
+    kcal, protein = int(calories), int(protein_g)
+    if not (0 < kcal <= 5000 and 0 < protein <= 400):
+        raise ValueError("Those amounts don't look right.")
+    return _offer("protein", what[:120], f"About {kcal:,} kcal and {protein} g of protein. Log the calories in MyFitnessPal as usual.",
+                  f"Add {protein} g protein to today", {"protein_g": protein})
+
+
+def offer_sore_spot(area: str, pain: int) -> dict:
+    area = area.lower().strip()
+    if area not in du.BODY_AREAS or not 1 <= int(pain) <= 10:
+        raise ValueError(f"pain is 1 to 10 and area is one of: {', '.join(du.BODY_AREAS)}")
+    return _offer("sore_spot", f"Log your sore {area}" if area != "other" else "Log a sore spot", f"{int(pain)} out of 10, today. Your plan and race ratings take it into account.",
+                  "Log it", {"area": area, "pain": int(pain)})
+
+
+def run(email: str, action: dict) -> str:
+    """Do it. Returns what happened, or raises ValueError with something to show."""
+    a, kind = action["args"], action["kind"]
+    if kind == "calendar":
+        import calendar_store
+        import plan_store
+        r = calendar_store.create_event_for_session(email, {"title": a["title"], "date": a["day"], "target_duration_min": a["minutes"], "note": a["notes"]}, start_time=a["start_time"])
+        if r.get("not_connected"):
+            raise ValueError("Your calendar isn't connected. Sign out and back in to connect it.")
+        if not r.get("ok"):
+            raise ValueError("Google Calendar didn't accept that. Try again.")
+        if a.get("session_id"):
+            try:
+                plan = plan_store.load()
+                plan_store.save({**plan, "sessions": [{**s, "calendar_event_id": r["event_id"]} if s["id"] == a["session_id"] else s for s in plan["sessions"]]})
+            except Exception as exc:  # the event exists, so don't report a failure
+                LOGGER.warning("Could not link the calendar event: %s", exc)
+        return "Added to your calendar"
+    if kind == "session_change":
+        import agent
+        said = agent.adjust_session(a["day"], a["title"], a["minutes"], a["note"], a["session_id"])
+        if not said.startswith("Updated"):
+            raise ValueError(said)
+        return "Plan changed"
+    if kind == "session_done":
+        import agent
+        said = agent.mark_session_complete(a["session_id"], a["note"])
+        if not said.startswith("Logged"):
+            raise ValueError(said)
+        return "Marked as done"
+    if kind == "protein":
+        import season_data
+        season_data.save_food(season_data.today_local().isoformat(), {"protein_g": a["protein_g"]}, add=True)
+        return f"Added {a['protein_g']} g"
+    if kind == "sore_spot":
+        import season_data
+        import season_store
+        day = season_data.today_local().isoformat()
+
+        def mutate(data: dict) -> None:
+            entry = data["body_log"].get(day) or {"legs": None, "ill": False, "niggles": [], "note": ""}
+            data["body_log"][day] = {**entry, "niggles": [n for n in entry["niggles"] if n["area"] != a["area"]] + [{"area": a["area"], "pain": a["pain"]}]}
+        season_store.update(mutate)
+        return "Logged"
+    raise ValueError("That can't be done from here.")

@@ -28,7 +28,7 @@
       <section class="card"><h2>On the day</h2>${P.timeline.map(t => `<div class="when"><b>${esc(t.when)}</b><span>${esc(t.text)}</span></div>`).join('')}${r.start ? '' : '<p class="sub" style="margin-top:0.6rem">Add the start time on the Races page to see clock times.</p>'}</section>
       <section class="card"><h2>Food and drink</h2><ul class="list">${P.fuel.map(f => `<li>${esc(f)}</li>`).join('')}</ul></section>
       ${P.tips.length ? `<section class="card"><h2>Worth knowing</h2><ul class="list">${P.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>` : ''}
-      <section class="card kit"><h2>Kit list</h2><p class="sub">Ticks are kept on this device.</p>${P.kit.map(g => `<h3>${g.group}</h3>${g.items.map(i => `<label><input type="checkbox" value="${esc(i)}" ${ticked.includes(i) ? 'checked' : ''}><span>${esc(i)}</span></label>`).join('')}`).join('')}</section>`;
+      <section class="card kit"><h2>Kit list</h2><p class="sub">Ticks are kept on this device.</p>${P.kit.map(g => `<h3>${g.group}</h3>${g.items.map(i => `<label><input type="checkbox" value="${esc(i)}" ${ticked.includes(i) ? 'checked' : ''}><span>${esc(i)}</span></label>`).join('')}`).join('')}</section><a class="btn-quiet" style="display:block;text-align:center;text-decoration:none" href="/chat?from=/race&ask=${encodeURIComponent(`Talk me through my race plan for ${r.name}`)}">Talk to your coach about this</a>`;
     document.querySelectorAll('.kit input').forEach(b => b.onchange = () => localStorage.setItem(key, JSON.stringify([...document.querySelectorAll('.kit input:checked')].map(i => i.value))));
   }
   load().catch(fail);

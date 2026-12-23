@@ -77,14 +77,47 @@ def load_stats(days: int = 35) -> list[dict]:
 def food_days() -> str:
     """One row per day of food, as SQL. What was typed in here wins; otherwise what
     MyFitnessPal passed to Garmin. `logged` is whether the day looks finished: a day
-    that only has breakfast in it so far shouldn't count."""
+    that only has breakfast in it so far, or was filled in ahead, shouldn't count. So
+    today's import waits until the evening."""
+    now = now_local()
+    finished = now.date() if now.hour >= 20 else now.date() - timedelta(days=1)
     g = f"{PROJECT_ID}.garmin"
     return f"""(
         SELECT date, COALESCE(e.calories_eaten, f.calories) AS calories_eaten, e.sugar_g,
                COALESCE(e.protein_g, IF(e.calories_eaten IS NULL, f.protein_g, NULL)) AS protein_g, e.notes,
                e.calories_eaten IS NULL AND f.calories IS NOT NULL AS from_garmin,
-               e.calories_eaten IS NOT NULL OR IFNULL(f.calories, 0) >= {FULL_DAY_KCAL} AS logged
+               e.calories_eaten IS NOT NULL OR (IFNULL(f.calories, 0) >= {FULL_DAY_KCAL} AND date <= '{finished}') AS logged
         FROM `{g}.calorie_entries` e FULL JOIN `{g}.garmin_food` f USING (date))"""
+
+
+def save_food(day: str, values: dict[str, Any], add: bool = False) -> None:
+    """One row per day. add puts a meal on top of the day's total, summed in the database
+    so a stale page can't overwrite it; otherwise only the columns given are replaced."""
+    from google.cloud import bigquery
+    amounts = ("calories_eaten", "sugar_g", "protein_g")
+    if add:
+        sets = [f"{c} = IF(S.{c} IS NULL, T.{c}, IFNULL(T.{c}, 0) + S.{c})" for c in amounts]
+    else:
+        sets = [f"{c} = S.{c}" for c in (*amounts, "notes") if c in values]
+    sql = f"""
+    MERGE `{PROJECT_ID}.garmin.calorie_entries` T
+    USING (SELECT @date AS date, @calories_eaten AS calories_eaten, @sugar_g AS sugar_g, @protein_g AS protein_g,
+                  @notes AS notes, CURRENT_TIMESTAMP() AS updated_at) S
+    ON T.date = S.date
+    WHEN MATCHED THEN UPDATE SET {", ".join(sets + ["updated_at = S.updated_at"])}
+    WHEN NOT MATCHED THEN INSERT (date, calories_eaten, sugar_g, protein_g, notes, updated_at)
+      VALUES (S.date, S.calories_eaten, S.sugar_g, S.protein_g, S.notes, S.updated_at)
+    """
+    number = lambda c, cast: cast(values[c]) if values.get(c) is not None else None
+    bigquery.Client(project=PROJECT_ID).query(sql, job_config=bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("date", "STRING", day),
+        bigquery.ScalarQueryParameter("calories_eaten", "INT64", number("calories_eaten", int)),
+        bigquery.ScalarQueryParameter("sugar_g", "FLOAT64", number("sugar_g", float)),
+        bigquery.ScalarQueryParameter("protein_g", "FLOAT64", number("protein_g", float)),
+        bigquery.ScalarQueryParameter("notes", "STRING", values.get("notes") or ""),
+    ])).result()
+    import bq_cache
+    bq_cache.clear()
 
 
 def _plan() -> dict:
@@ -145,7 +178,7 @@ def get_today() -> dict[str, Any]:
     long = race_ready.this_week(acts, races, today)
     taken = {s["date"] for s in plan.get("sessions") or [] if s["session_type"] != "rest" and s.get("status") == "pending"}
     if phase != "recover":
-        week["suggestions"] = race_ready.stretch(week["suggestions"], long, today, taken | {r["date"] for r in races})
+        week["suggestions"] = race_ready.stretch(week["suggestions"], long, today, taken | du.rest_days_chosen(plan.get("sessions") or []) | {r["date"] for r in races})
 
     planned = [s for s in plan.get("sessions") or [] if s["date"] == iso and s["session_type"] != "rest"]
     extras = [s for s in week["suggestions"] if s["date"] == iso]

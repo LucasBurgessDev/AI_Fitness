@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 
@@ -13,9 +14,11 @@ from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
 from google.cloud import bigquery
-from google.genai.types import Content, Part
+from google.genai.types import Content, GenerateContentConfig, Part, ThinkingConfig
 
 import bq_cache
+import coach_cards
+import coach_tools
 import profile as profile_store
 
 LOGGER = logging.getLogger(__name__)
@@ -23,6 +26,9 @@ LOGGER = logging.getLogger(__name__)
 PROJECT_ID = os.environ.get("PROJECT_ID", "health-data-482722")
 
 _APP_NAME = "health_coach"
+MAX_CARDS = 4
+COACH_MODEL = os.environ.get("COACH_MODEL", "gemini-3.8-flash")
+SMALL_MODEL = "gemini-3.5-flash-lite"  # background note-taking
 _session_service = InMemorySessionService()
 
 # Per-session runner cache: session_id → (runner, profile_snapshot)
@@ -204,7 +210,8 @@ def _build_training_load_cte(weeks: int, ftp_watts: float) -> str:
             SELECT
                 DATE(date) AS date,
                 SUM({tss_expr}) AS total_tss
-            FROM `{PROJECT_ID}.garmin.garmin_activities`
+            FROM (SELECT * FROM `{PROJECT_ID}.garmin.garmin_activities` WHERE TRUE
+                  QUALIFY ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY run_date DESC) = 1)
             WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL {lookback_days} DAY))
             GROUP BY 1
         ),
@@ -260,7 +267,7 @@ def get_training_load(weeks: int = 8, ftp_watts: float = 0) -> str:
             ROUND(ctl, 1) AS ctl,
             ROUND(ctl - atl, 1) AS tsb
         FROM with_load
-        WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL {weeks * 7} DAY))
+        WHERE date >= DATE_SUB(CURRENT_DATE(), INTERVAL {weeks * 7} DAY)
         ORDER BY date DESC
     """
     return query_garmin_data(sql)
@@ -289,7 +296,7 @@ def get_weekly_summary(weeks: int = 8) -> str:
         ),
         weekly_stats AS (
             SELECT
-                DATE_TRUNC(date, WEEK(MONDAY)) AS week_start,
+                DATE_TRUNC(DATE(date), WEEK(MONDAY)) AS week_start,
                 ROUND(AVG(rhr), 1) AS avg_rhr,
                 ROUND(AVG(hrv_avg), 1) AS avg_hrv,
                 ROUND(AVG(sleep_total_hr), 2) AS avg_sleep_hr,
@@ -306,7 +313,8 @@ def get_weekly_summary(weeks: int = 8) -> str:
                 ROUND(SUM(duration_s) / 3600.0, 1) AS total_hours,
                 ROUND(SUM(COALESCE(distance_m, 0)) / 1000.0, 1) AS total_km,
                 APPROX_TOP_COUNT(activity_type, 1)[OFFSET(0)].value AS dominant_type
-            FROM `{PROJECT_ID}.garmin.garmin_activities`
+            FROM (SELECT * FROM `{PROJECT_ID}.garmin.garmin_activities` WHERE TRUE
+                  QUALIFY ROW_NUMBER() OVER (PARTITION BY activity_id ORDER BY run_date DESC) = 1)
             WHERE date >= FORMAT_DATE('%Y-%m-%d', DATE_SUB(CURRENT_DATE(), INTERVAL {lookback_days} DAY))
             GROUP BY 1
         )
@@ -602,8 +610,12 @@ def adjust_session(date: str, title: str = "", duration_min: int = 0, note: str 
             # No longer matches the generator's heuristic type/load — mark it a manual
             # override so progress tracking treats it as a real session (not "rest")
             # without pretending to know its training-load contribution.
-            s["session_type"] = "custom"
+            rest = title.lower().startswith("rest")
+            s["session_type"] = "rest" if rest else "custom"
+            s["adjusted"] = True  # so the next Garmin sync keeps it
             s["target_load"] = None
+            if rest:
+                s["target_duration_min"] = None
             if s["status"] != "completed":
                 s["status"] = "pending"
         dur = f" ({s['target_duration_min']} min)" if s.get("target_duration_min") else ""
@@ -614,35 +626,6 @@ def adjust_session(date: str, title: str = "", duration_min: int = 0, note: str 
         return f"No planned session found on {date} — check the date falls within your plan."
     plan_store.save({**plan, "sessions": updated})
     return f"Updated. {result_line}"
-
-
-def link_session_calendar_event(session_id: str, event_id: str) -> str:
-    """Record that a plan session already has a Google Calendar event, so it doesn't
-    get duplicated or orphaned later. Call this right after create_training_event
-    succeeds for a session that came from the training plan.
-
-    Args:
-        session_id: The plan session's id.
-        event_id: The calendar event id returned by create_training_event.
-
-    Returns:
-        Confirmation, or an error message.
-    """
-    import plan_store
-
-    plan = plan_store.load()
-    if not plan.get("active"):
-        return "No active training plan."
-    updated, found = [], False
-    for s in plan["sessions"]:
-        if s["id"] == session_id:
-            found = True
-            s = {**s, "calendar_event_id": event_id}
-        updated.append(s)
-    if not found:
-        return f"Couldn't find a session with id {session_id}."
-    plan_store.save({**plan, "sessions": updated})
-    return "Linked to calendar."
 
 
 def get_daily_readiness() -> str:
@@ -680,7 +663,7 @@ _CREATE_PLAN_TOOL_NOTE = (
     "target date, harder/easier goal, switching discipline) — there's no separate edit "
     "tool for that, just call this again with the updated goal. It fully replaces the "
     "existing plan (re-baselined from current fitness) and all its other sessions, so "
-    "don't reach for it just to move one session around — use `adjust_session` for that. "
+    "don't reach for it just to move one session around — use `offer_session_change` for that. "
     "If a plan is already active, call `get_training_plan()` or `get_plan_progress()` "
     "first, mention where they left off, and confirm they actually want to replace it."
 )
@@ -760,12 +743,8 @@ def _auto_save_insights(
             "or any response that doesn't contain a specific memorable insight about this person."
         )
 
-        # gemini-2.0-flash 404s on Vertex AI's "global" location in this project
-        # (confirmed in prod logs — every single call here was failing silently);
-        # gemini-2.5-flash is the model the main agent already uses successfully
-        # under the same GOOGLE_GENAI_USE_VERTEXAI/GOOGLE_CLOUD_LOCATION=global config.
         client = genai.Client()
-        resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        resp = client.models.generate_content(model=SMALL_MODEL, contents=prompt)
         text = resp.text.strip()
 
         # Strip markdown code fences if the model wraps the JSON
@@ -850,45 +829,11 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
             LOGGER.error("list_calendar_events error: %s", exc)
             return f"Error fetching calendar events: {exc}"
 
-    def create_training_event(
-        title: str,
-        date: str,
-        start_time: str,
-        duration_minutes: int,
-        description: str = "",
-    ) -> str:
-        """Create a Google Calendar event for a training session or rest day.
-
-        Args:
-            title: e.g. "Z2 Endurance Ride — 2hr" or "Rest Day"
-            date: YYYY-MM-DD
-            start_time: HH:MM (24-hour)
-            duration_minutes: Duration as an integer number of minutes.
-            description: Optional notes e.g. "Target 120–140W, RPE 6"
-
-        Returns:
-            Confirmation with event ID, or error message.
-        """
-        import calendar_store
-        result = calendar_store.create_event_for_session(
-            user_email,
-            {"title": title, "date": date, "target_duration_min": duration_minutes, "note": description},
-            start_time=start_time,
-        )
-        if result.get("not_connected"):
-            return _NOT_CONNECTED
-        if not result.get("ok"):
-            return f"Error creating calendar event: {result.get('error')}"
-        return (
-            f"Event created: '{title}' on {date} at {start_time} for {duration_minutes} min. "
-            f"ID: {result['event_id']}. Link: {result['html_link']}"
-        )
-
     def delete_calendar_event(event_id: str) -> str:
         """Delete a Google Calendar event by ID.
 
         Args:
-            event_id: ID from list_calendar_events or create_training_event.
+            event_id: ID from list_calendar_events.
 
         Returns:
             Confirmation or error message.
@@ -999,7 +944,6 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         FunctionTool(func=get_weekly_summary),
         FunctionTool(func=get_body_composition_trend),
         FunctionTool(func=list_calendar_events),
-        FunctionTool(func=create_training_event),
         FunctionTool(func=delete_calendar_event),
         FunctionTool(func=get_coaching_log),
         FunctionTool(func=get_daily_readiness),
@@ -1008,9 +952,7 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         FunctionTool(func=get_plan_progress),
         FunctionTool(func=suggest_next_session),
         FunctionTool(func=get_weather_forecast),
-        FunctionTool(func=mark_session_complete),
-        FunctionTool(func=adjust_session),
-        FunctionTool(func=link_session_calendar_event),
+        *(FunctionTool(func=f) for f in coach_tools.ALL),
     ]
     # create_training_plan (the custom AI-generated plan) is feature-flagged off
     # by default — the real Garmin Coach plan drives everything instead (see
@@ -1021,10 +963,12 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         tools.append(FunctionTool(func=create_training_plan))
 
     agent = LlmAgent(
-        model="gemini-2.5-flash",
+        model=COACH_MODEL,
         name="health_coach",
         instruction=instruction,
         tools=tools,
+        generate_content_config=GenerateContentConfig(
+            thinking_config=ThinkingConfig(thinking_level=os.environ.get("COACH_THINKING", "low"))),
     )
     return Runner(agent=agent, app_name=_APP_NAME, session_service=_session_service)
 
@@ -1115,20 +1059,55 @@ async def _prepare_session(session_id: str, user_email: str, message: str) -> st
     return message
 
 
-def _save_exchange(user_email: str, session_id: str, message: str, reply: str) -> None:
+# What the user tapped since their last message, so the coach knows about it.
+_tapped: dict[str, list[str]] = {}
+
+
+def note_action(session_id: str, card: dict) -> None:
+    _tapped.setdefault(session_id, []).append(coach_cards.as_text(card))
+
+
+_NEXT = re.compile(r"(?:```next\b|(?:^|\n)next[ \t]*\n)\s*(.*?)(?:```|$)", re.S)
+
+
+def _split_next(text: str) -> tuple[str, list[str]]:
+    """Take the follow-up questions off the end of an answer."""
+    m = _NEXT.search(text)
+    if not m:
+        return text.strip(), []
+    lines = [re.sub(r"^[-*\d.\s]+", "", x).strip().strip('"') for x in m.group(1).strip().splitlines()]
+    return _NEXT.sub("", text).strip(), [x[:90] for x in lines if x][:3]
+
+
+async def _photo_parts(user_email: str, session_id: str, photos: list[str]) -> list[Part]:
+    import chat_photos
+    out = []
+    for p in photos:
+        data = await asyncio.to_thread(chat_photos.load, user_email, session_id, p)
+        if data is None:
+            raise ValueError("photo not found")
+        out.append(Part.from_bytes(data=data, mime_type="image/jpeg"))
+    return out
+
+
+def _save_exchange(user_email: str, session_id: str, message: str, reply: str,
+                   photos: list[str] = (), cards: list[dict] = (), follow_ups: list[str] = ()) -> None:
     import session_store
-    session_store.append_message(user_email, session_id, "user", message)
-    if reply:
-        session_store.append_message(user_email, session_id, "assistant", reply)
+    messages = [{"role": "user", "content": message, "photos": list(photos)}]
+    if reply or cards:
+        messages.append({"role": "assistant", "content": reply, "cards": list(cards), "next": list(follow_ups)})
+    session_store.append_exchange(user_email, session_id, messages)
 
 
 async def run_agent_stream(
     message: str,
     session_id: str = "default",
     user_email: str = "",
+    photos: list[str] = (),
 ):
-    """Async generator. Yields tool_start/tool_done, then delta events as the answer is
-    written, then one done event with the full text.
+    """Async generator. Yields tool_start/tool_done, a card event for each card a tool
+    makes, then delta events as the answer is
+    written, then one done event with the full text and any follow-up questions.
 
     Text written before a tool call is the model thinking aloud, so callers should
     drop any deltas shown so far when a tool_start arrives.
@@ -1136,7 +1115,13 @@ async def run_agent_stream(
     runner = _get_runner(session_id, user_email=user_email)
     actual_message = await _prepare_session(session_id, user_email, message)
 
-    content = Content(parts=[Part(text=actual_message)])
+    if session_id in _tapped:
+        actual_message = "\n".join(_tapped.pop(session_id)) + "\n\n" + actual_message
+    # The model has no clock, and "today" matters in almost every answer.
+    import season_data
+    actual_message = f"[Now: {season_data.now_local():%A %-d %B %Y, %H:%M}]\n{actual_message}"
+    content = Content(role="user", parts=[*await _photo_parts(user_email, session_id, photos), Part(text=actual_message)])
+    cards: list[dict] = []
     response_parts: list[str] = []
     written: list[str] = []
 
@@ -1160,27 +1145,34 @@ async def run_agent_stream(
                 fr = getattr(part, "function_response", None)
                 if fr and getattr(fr, "name", None):
                     yield {"type": "tool_done", "name": fr.name}
+                    card = (fr.response or {}).get("card") if isinstance(fr.response, dict) else None
+                    same = lambda c: (c["type"], c["title"], c.get("days")) == (card["type"], card["title"], card.get("days"))
+                    if card and len(cards) < MAX_CARDS and not any(same(c) for c in cards):
+                        cards.append(card)
+                        yield {"type": "card", "card": card}
             if event.is_final_response():
                 response_parts.extend(p.text for p in parts if p.text and not getattr(p, "thought", False))
     except (GeneratorExit, asyncio.CancelledError):
         # The user pressed stop or left. Keep what they saw.
         if user_email:
             threading.Thread(
-                target=_save_exchange, args=(user_email, session_id, message, "".join(written)), daemon=True,
+                target=_save_exchange, args=(user_email, session_id, message, _split_next("".join(written))[0], photos, cards), daemon=True,
             ).start()
         raise
 
-    response_text = "".join(response_parts) or "I couldn't put an answer together. Try asking again."
+    response_text, follow_ups = _split_next("".join(response_parts))
+    if not response_text and not cards:
+        response_text = "I couldn't put an answer together. Try asking again."
 
     if user_email:
         # Save before finishing: Cloud Run can freeze background threads once the
         # response ends, which would lose the conversation.
-        await asyncio.to_thread(_save_exchange, user_email, session_id, message, response_text)
+        await asyncio.to_thread(_save_exchange, user_email, session_id, message, response_text, photos, cards, follow_ups)
         threading.Thread(
             target=_auto_save_insights, args=(message, response_text, user_email, session_id), daemon=True,
         ).start()
 
-    yield {"type": "done", "response": response_text}
+    yield {"type": "done", "response": response_text, "next": follow_ups}
 
 
 async def run_agent(

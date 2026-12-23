@@ -252,7 +252,12 @@ def sync_from_garmin() -> dict[str, Any]:
         # Already-resolved sessions (completed/skipped/manually adjusted) are left
         # untouched; only pending or new ones pick up the fresh translation, so
         # Garmin adjusting an upcoming session shows up but history is never clobbered.
-        merged_sessions.append(local if (local and local.get("status") != "pending") else fresh)
+        if local and (local.get("status") != "pending" or local.get("adjusted")):
+            merged_sessions.append(local)
+        elif local and local.get("calendar_event_id"):
+            merged_sessions.append({**fresh, "calendar_event_id": local["calendar_event_id"]})
+        else:
+            merged_sessions.append(fresh)
     merged_sessions.sort(key=lambda s: s["date"])
 
     if is_garmin_plan_already and current.get("baseline", {}).get("captured_on"):
