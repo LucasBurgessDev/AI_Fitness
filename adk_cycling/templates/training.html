@@ -192,15 +192,7 @@
 
   function renderEmptyState(root, source) {
     if (source === 'garmin') {
-      root.innerHTML = `
-        <div class="card">
-          <h3 style="margin-bottom:0.9rem">No active Garmin Coach plan</h3>
-          <p style="color:var(--text-muted);font-size:0.85rem">
-            This app follows the training plan from your Garmin account. Start one in the
-            Garmin Connect app and it'll show up here automatically (usually within a day).
-          </p>
-        </div>
-      `;
+      root.innerHTML = '';  // the app sets the week, and it's all above
       return;
     }
     root.innerHTML = `
@@ -340,10 +332,10 @@
     }
   }
 
-  const TAG = {done: 'Done', missed: 'Missed', planned: 'Garmin', suggested: 'Add-on', commute: 'Commute'};
+  const TAG = {done: 'Done', missed: 'Missed', planned: 'Garmin', suggested: '', commute: 'Commute'};
   const sky = w => w ? `<span class="sky${w.state === 'grim' ? ' grim' : ''}" role="img" aria-label="${esc(w.text)}" title="${esc(w.text)}">${w.icon}</span>` : '';
   const weekRows = (days, today) => days.map(d => `<div class="wday${d.date === today ? ' now' : ''}"><div class="wname">${day(d.date, {weekday: 'short'})}<small>${day(d.date, {day: 'numeric'})} ${sky(d.weather)}</small></div>
-          <div class="wlist">${d.event ? `<div class="wevent">${esc(d.event.label)}</div>` : ''}${d.items.map(s => `<div class="witem s-${s.sport} is-${s.state}"><div><span class="dot"></span>${esc(s.title)}<small>${TAG[s.state]}${s.indoors ? ', indoors' : ''}${s.weather ? `. ${esc(s.weather)}` : ''}</small></div>
+          <div class="wlist">${d.event ? `<div class="wevent">${esc(d.event.label)}</div>` : ''}${d.items.map(s => `<div class="witem s-${s.sport} is-${s.state}"><div><span class="dot"></span>${esc(s.title)}<small>${esc([[TAG[s.state] || (s.hard ? 'Hard' : s.sport === 'strength' ? '' : 'Easy'), s.indoors && 'indoors'].filter(Boolean).join(', '), s.weather, s.hard && s.how].filter(Boolean).join('. '))}</small></div>
             <span class="num">${s.km ? s.km + ' km' : s.minutes ? s.minutes + ' min' : ''}</span></div>`).join('') || (d.event ? '' : '<span class="sub">Rest</span>')}</div></div>`).join('');
   function renderWeek(D) {
     const w = D.week, KINDS = [['run', 'Runs'], ['ride', 'Rides'], ['brick', 'Bricks'], ['strength', 'Strength']];
@@ -355,7 +347,7 @@
       <section class="card"><h2>This week</h2>
         <div class="tally">${KINDS.map(([k, l]) => `<div class="s-${k}"><b class="num">${w.done[k]}/${w.targets[k]}</b><span class="dot"></span>${l}</div>`).join('')}</div>
         ${weekRows(w.days, D.date)}
-        <p class="sub" style="margin-top:0.8rem">${D.has_plan ? 'Planned sessions come from Garmin. Add-ons are what this app suggests around them, always easy.' : 'No Garmin Coach plan is active, so these are all suggestions.'}</p>
+        <p class="sub" style="margin-top:0.8rem">${D.has_plan ? 'Sessions marked Garmin come from your Garmin plan. The app fills in the rest, always easy.' : 'One hard ride a week at most, and the rest easy. Easy means you can chat.'}</p>
         <a class="btn-quiet ask" href="/chat?ask=${encodeURIComponent('Can you move my week around? ')}">Something come up? Rearrange it</a><p class="sub" id="watch-line" style="margin-top:0.8rem" hidden></p></section>
       <details class="card"${[0, 5, 6].includes(new Date(D.date + 'T12:00').getDay()) ? ' open' : ''}><summary><h2>Next week</h2></summary>${weekRows(D.next_week.days, D.date)}</details>`;
     api('/api/garmin/sessions').then(g => { const n = g.count; $('watch-line').hidden = false;

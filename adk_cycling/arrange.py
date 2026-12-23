@@ -20,6 +20,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 import duathlon as du
+import quality
 import race_ready
 
 EVENTS = {"big_meal": "Big meal", "late_night": "Late night", "busy": "No time to train", "away": "Away", "other": "Plans"}
@@ -87,9 +88,24 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
         blocked |= {d.isoformat() for d in days if (d.month, d.day) == (12, 25)}  # nothing suggested; they can still add something
         riding = {d.isoformat() for d in days if commutes(d, life)}
         # Pain today says nothing certain about next week.
-        week = du.fill_week(start, phase, plan, acts, races, can_run or monday > today, riding, blocked, work)
+        fit, kind = can_run or monday > today, race_ready.week_kind(monday, races)
+        # With a Garmin plan the app fills in around it. Without one it sets the week.
+        ours = not any(s["date"] >= today.isoformat() and s.get("status") == "pending" and s["session_type"] != "rest" for s in plan)
         kept = (life.get("set") or {}).get(monday.isoformat())
-        if kept is not None:
+        whole = ours and kept is None and kind in ("build", "easy") and phase in quality.RIDES
+        if whole:
+            off = {d.isoformat() for d in days if d.weekday() >= 5 or d in bank_holidays(d.year)}
+            late = {(d + timedelta(days=1)).isoformat() for d in [monday - timedelta(days=1), *days] if (event(d, life) or {}).get("kind") == "late_night"}
+            sunday = (monday - timedelta(days=1)).isoformat()
+            tired = any(str(a["date"])[:10] == sunday and (a.get("duration_s") or 0) >= BIG_MINUTES * 60 for a in acts) or any(
+                s["date"] == sunday and is_big(s) for w in out for s in w["suggestions"])
+            week = quality.plan_week(monday, start, phase, kind, acts, races, fit, riding, blocked | (du.rest_days_chosen(plan) & {d.isoformat() for d in days}), late, off, outlook or {}, work, tired)
+            week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
+        else:
+            week = du.fill_week(start, phase, plan, acts, races, fit, riding, blocked, work)
+        if whole:
+            pass
+        elif kept is not None:
             did = {du.sport(a["activity_type"]) for a in acts if str(a["date"])[:10] == today.isoformat() and a.get("activity_id") not in work}
             week["suggestions"] = [dict(s) for s in kept if s["date"] >= start.isoformat()
                                    and not (s["date"] == today.isoformat() and ("run" if s["kind"] == "brick" else s["kind"]) in did)]
@@ -103,6 +119,8 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
             trained = {str(a["date"])[:10] for a in acts if a.get("activity_id") not in work}
             week["suggestions"] = dodge(week["suggestions"], outlook or {}, days, start, fixed | riding | trained, ran | {
                 s["date"] for s in plan if s["session_type"] != "rest" and du.session_sport(s) == "run"})
+            if ours and phase == "taper":
+                week["suggestions"] = quality.openers(week["suggestions"], races)
             week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
         out.append({**week, "monday": monday.isoformat(), "start": start.isoformat(), "phase": phase, "arranged": kept is not None})
     return out
@@ -249,6 +267,10 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
                 s["target_duration_min" if m is None else "minutes"] = minutes
             if where:
                 s["where"] = where
+            if s.get("work"):
+                new = quality.plain(s) if c.get("title") else quality.refit(s)  # renamed, so it's something else now
+                s.clear()
+                s.update(new)
             if title:
                 s["title"] = title
             if m is None:

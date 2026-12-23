@@ -15,12 +15,14 @@ import hashlib
 import io
 import json
 import logging
+import os
 import tarfile
 import threading
 import time
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Optional
 
+import quality
 import season_data
 
 LOGGER = logging.getLogger(__name__)
@@ -40,13 +42,14 @@ class Unavailable(Exception):
 
 def parts(session: dict) -> list[dict]:
     """One app session as what gets recorded: a brick is a ride and then a run."""
-    s = {k: session[k] for k in ("id", "date", "title", "kind", "minutes")} | {"how": session.get("how") or ""}
+    s = {k: session[k] for k in ("id", "date", "title", "kind", "minutes")} | {"how": session.get("how") or "", "work": session.get("work")}
     if s["kind"] != "brick":
         return [s]
     if s["title"] == "Run off the bike":
         return [{**s, "kind": "run"}]
     return [{**s, "id": f"{s['id']}.ride", "kind": "ride", "title": "Brick, part 1: ride", "minutes": max(s["minutes"] - 15, 15), "how": "Shoes ready by the door. Straight into the run."},
-            {**s, "id": f"{s['id']}.run", "kind": "run", "title": "Brick, part 2: run", "minutes": 15, "how": "Easy. It will feel odd. That's the point."}]
+            {**s, "id": f"{s['id']}.run", "kind": "run", "title": "Brick, part 2: run", "minutes": 15, "work": None,
+             "how": "First 8 minutes at race effort, then easy." if session.get("race_run") else "Easy. It will feel odd. That's the point."}]
 
 
 def _step(order: int, kind: tuple[int, str], end: tuple[int, str], value: float, text: str = "", heart: Optional[tuple[int, int]] = None, **more: Any) -> dict:
@@ -57,28 +60,42 @@ def _step(order: int, kind: tuple[int, str], end: tuple[int, str], value: float,
             **({"targetValueOne": float(heart[0]), "targetValueTwo": float(heart[1])} if heart else {}), **({"description": text[:200]} if text else {}), **more}
 
 
-WARM, COOL, MAIN, REST, TIME, REPS = (1, "warmup"), (2, "cooldown"), (3, "interval"), (5, "rest"), (2, "time"), (10, "reps")
+WARM, COOL, MAIN, EASE, REST, TIME, REPS = (1, "warmup"), (2, "cooldown"), (3, "interval"), (4, "recovery"), (5, "rest"), (2, "time"), (10, "reps")
 # The routine on the Strength page. Reps are both legs together.
 ROUTINE = [("LUNGE", REPS, 16, "Split squats, 8 each leg"), ("DEADLIFT", REPS, 16, "Single-leg deadlifts, 8 each leg, no weight"),
            ("CALF_RAISE", REPS, 15, "Calf raises, slow"), ("PLANK", TIME, 60, "Side plank, 30 seconds each side")]
 
 
-def workout(s: dict, heart: Optional[tuple[int, int]]) -> dict:
-    """In Garmin's format. `heart` is the easy heart-rate range."""
+def _repeat(order: int, times: int, steps: list[dict], **more: Any) -> dict:
+    return {"type": "RepeatGroupDTO", "stepOrder": order, "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6}, "numberOfIterations": times, "smartRepeat": False,
+            "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False}, "endConditionValue": float(times), "workoutSteps": steps, **more}
+
+
+def workout(s: dict, heart: Optional[dict[str, tuple[int, int]]]) -> dict:
+    """In Garmin's format. `heart` is the heart-rate range for each effort."""
+    heart = heart or {}
     sport_id, key = SPORT[s["kind"]]
     sport = {"sportTypeId": sport_id, "sportTypeKey": key, "displayOrder": sport_id}
     m = s["minutes"]
     if s["kind"] == "strength":
         steps = [_step(i + 2, MAIN, end, n, text, category=cat, exerciseName="") for i, (cat, end, n, text) in enumerate(ROUTINE)]
         steps.append(_step(len(steps) + 2, REST, TIME, 60, "Breathe"))
-        steps = [{"type": "RepeatGroupDTO", "stepOrder": 1, "stepType": {"stepTypeId": 6, "stepTypeKey": "repeat", "displayOrder": 6}, "numberOfIterations": 3, "smartRepeat": False,
-                  "endCondition": {"conditionTypeId": 7, "conditionTypeKey": "iterations", "displayOrder": 7, "displayable": False}, "endConditionValue": 3.0, "workoutSteps": steps}]
+        steps = [_repeat(1, 3, steps)]
+    elif s.get("work"):
+        w = s["work"]
+        spare = m - quality.block(w)
+        cool = max(5, round(spare / 3))
+        # Heart rate takes minutes to catch up, so short efforts go by feel.
+        target = heart.get(w["effort"]) if w["secs"] >= 300 else None
+        steps = [_step(1, WARM, TIME, (spare - cool) * 60, "Build up gently"),
+                 _repeat(2, w["reps"], [_step(3, MAIN, TIME, w["secs"], quality.EFFORT[w["effort"]].capitalize(), target), _step(4, EASE, TIME, w["rest"], "Easy")], skipLastRestStep=True),
+                 _step(5, COOL, TIME, cool * 60, "Slow right down")]
     else:
         warm, cool = (5, 5) if s["kind"] == "run" else (10, 5)
         if m < warm + cool + 10 or s["id"].endswith(".run"):  # too short to split, or already warm
             warm = cool = 0
         rows = [(WARM, warm, "Walk, then jog" if s["kind"] == "run" else "Light pedalling"), (MAIN, m - warm - cool, s["how"]), (COOL, cool, "Slow right down")]
-        steps = [_step(i + 1, kind, TIME, mins * 60, text, heart if kind is MAIN else None) for i, (kind, mins, text) in enumerate(r for r in rows if r[1])]
+        steps = [_step(i + 1, kind, TIME, mins * 60, text, heart.get("easy") if kind is MAIN else None) for i, (kind, mins, text) in enumerate(r for r in rows if r[1])]
     return {"workoutName": s["title"][:80], "description": (s["how"] + " From your Health Coach app.").strip()[:500], "sportType": sport, "estimatedDurationInSecs": m * 60,
             "workoutSegments": [{"segmentOrder": 1, "sportType": sport, "workoutSteps": steps}]}
 
@@ -189,16 +206,16 @@ def _connect():
     return g
 
 
-def _easy_heart(g: Any) -> Optional[tuple[int, int]]:
-    """Up to the top of zone 3, about 80% of maximum: where you can still talk. Zone 2
+def _hearts(g: Any) -> dict[str, tuple[int, int]]:
+    """Heart-rate ranges by effort. Easy goes up to the top of zone 3, about 80% of maximum: where you can still talk. Zone 2
     alone would have the watch complaining through every run for someone new to it."""
     try:
         z = next(z for z in g.connectapi("/biometric-service/heartRateZones") if z.get("sport") == "DEFAULT")
-        low, high = int(z["zone1Floor"]), int(z["zone4Floor"]) - 1
-        return (low, high) if 60 <= low < high <= 200 else None
+        z1, z3, z4, z5 = (int(z[f"zone{n}Floor"]) for n in (1, 3, 4, 5))
+        return {"easy": (z1, z4 - 1), "steady": (z3, z4 + 4), "hard": (z4, z5)} if 60 <= z1 < z3 < z4 < z5 <= 210 else {}
     except Exception as exc:
         LOGGER.warning("No heart rate zones, sending without a target: %s", exc)
-        return None
+        return {}
 
 
 def _calendar(g: Any, first: date, last: date) -> list[dict]:
@@ -222,6 +239,10 @@ def _take_off(g: Any, was: dict) -> None:
 def sync() -> dict[str, Any]:
     """Make Garmin match the app. One copy of the app at a time, and what's been done is
     saved after every step, so stopping halfway never sends anything twice."""
+    if os.environ.get("K_SERVICE", "").endswith("-dev"):
+        # Dev shares the live app's storage. Two versions planning different weeks would keep
+        # undoing each other on the watch, so only the live one sends. This asks it to.
+        return update(lambda d: d.update(asked=True))
     now = time.time()
     mine = False
 
@@ -251,7 +272,7 @@ def sync() -> dict[str, Any]:
             items = _calendar(g, today, last)
             seen, ours = {i["id"] for i in items}, {s["schedule"] for s in state["sent"].values()}
             theirs = [i for i in items if i["id"] not in ours]
-            heart = _easy_heart(g) if add else None
+            heart = _hearts(g) if add else {}
             clash = {}
             for s in add:
                 same = [i for i in theirs if str(i["date"])[:10] == s["date"] and i.get("sportTypeKey") == SPORT[s["kind"]][1]]
@@ -283,6 +304,8 @@ def sync() -> dict[str, Any]:
 
 def tick() -> None:
     """Called every five minutes."""
+    if os.environ.get("K_SERVICE", "").endswith("-dev"):
+        return
     d, now = _read()[0], time.time()
     if d["busy_until"] > now or not (d["on"] or d["sent"]):
         return

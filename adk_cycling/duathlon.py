@@ -96,45 +96,36 @@ PHASES: dict[str, dict[str, Any]] = {
         "label": "Foundation",
         "focus": "Make running a habit your legs can absorb. Nearly everything easy.",
         "targets": {"run": 3, "ride": 2, "brick": 0, "strength": 2},
-        "garmin": "Use your Garmin Coach slot for a Run Coach plan. Running is where new "
-                  "duathletes most often get hurt, so it benefits most from structure. Ride by feel.",
     },
     "build": {
         "label": "Build",
         "focus": "One hard run, one hard ride, one long day. Bricks begin.",
         "targets": {"run": 3, "ride": 2, "brick": 1, "strength": 1},
-        "garmin": "Keep Run Coach going, or swap the slot to Cycling Coach if the bike is now "
-                  "your weaker leg. This app fills in the other sport and the bricks.",
     },
     "sharpen": {
         "label": "Sharpen",
         "focus": "Race-pace work and rehearsals: full kit, transitions, breakfast.",
         "targets": {"run": 2, "ride": 2, "brick": 1, "strength": 1},
-        "garmin": "Add the race to your Garmin calendar so its suggestions ease off beforehand.",
     },
     "taper": {
         "label": "Race week",
         "focus": "Less volume, a few short quick efforts. Fitness is banked; arrive fresh.",
         "targets": {"run": 2, "ride": 1, "brick": 0, "strength": 0},
-        "garmin": "Ignore any long or hard Garmin session this week.",
     },
     "recover": {
         "label": "Recover",
         "focus": "Easy movement only until your legs feel normal on the stairs.",
         "targets": {"run": 1, "ride": 2, "brick": 0, "strength": 0},
-        "garmin": "Skip hard Garmin sessions for a few days, whatever the watch says.",
     },
     "race_season": {
         "label": "Race season",
         "focus": "Hold fitness between races. Quality over quantity.",
         "targets": {"run": 2, "ride": 2, "brick": 1, "strength": 1},
-        "garmin": "Point the Coach plan at your next A race and let the smaller ones be training.",
     },
     "off": {
         "label": "Off-season",
         "focus": "Rest, then move for fun. Decide what next year looks like.",
         "targets": {"run": 1, "ride": 1, "brick": 0, "strength": 2},
-        "garmin": "No plan needed.",
     },
 }
 TAPER_DAYS = 10
@@ -583,7 +574,7 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
             "signals": signals, "synced_today": latest is not None}
 
 
-# ── Filling the gaps around Garmin Coach ─────────────────────────────────────
+# ── The week: what's needed and where it goes ─────────────────────────────────────
 
 SUGGESTIONS = {
     "run": ("Easy run", 30, "Slow enough to chat. If you can't, walk for a minute."),
@@ -618,6 +609,7 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
         elif not ready["can_run"] and kind == "strength":
             continue  # the routine is mostly legs
         elif not ready["can_run"] and kind in ("run", "brick"):
+            s = {k: v for k, v in s.items() if k != "work"}
             title, _, how = SUGGESTIONS["ride"]
             mins = s.get("target_duration_min") or s.get("minutes") or 30
             if any(x.get("session_type") == "swapped" for x in out):
@@ -627,8 +619,9 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
                         "target_duration_min": mins, "minutes": mins})
         elif ready["verdict"] == "ease" and s.get("session_type") in HARD_SESSIONS:
             title, mins, how = SUGGESTIONS[kind]
-            planned = s.get("target_duration_min") or mins
-            out.append({**s, "session_type": "eased", "title": title, "description": how,
+            planned = s.get("target_duration_min") or s.get("minutes") or mins
+            s = {k: v for k, v in s.items() if k != "work"}
+            out.append({**s, "session_type": "eased", "title": title, "description": how, "how": how, "minutes": min(planned, mins),
                         "note": f"Instead of: {s['title']}. Move that to a day you feel fresher.",
                         "target_duration_min": min(planned, mins)})
         else:
@@ -645,8 +638,8 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
               races: list[dict], can_run: bool = True, commute: set[str] = frozenset(),
               blocked: set[str] = frozenset(), work_rides: set = frozenset()) -> dict:
     """Garmin Coach covers one sport. Work out what this week still needs and place
-    it on free days. Suggestions are always easy sessions: the Garmin plan owns the
-    hard ones. At least one day of the week stays empty.
+    it on free days. These are all easy sessions: the hard ones come from a Garmin plan, or
+    from quality.py when there isn't one. At least one day of the week stays empty.
 
     commute: days they cycle to work. All of a week's commuting counts as one ride, so it
     never replaces the proper one, and a run can still go on the same day. blocked: days
@@ -780,6 +773,7 @@ def week_days(today: date, plan_sessions: list[dict], activities: list[dict], su
                 "minutes": s.get("target_duration_min") or s.get("minutes"),
                 "how": " ".join(x for x in (s.get("description") or s.get("how"), s.get("note")) if x),
                 "weather": s["note"] if s.get("weather") else "", "indoors": s.get("where") == "indoors",
+                "hard": s.get("session_type") in HARD_SESSIONS and s.get("session_type") not in ("long_endurance", "long_run"),
             })
         out.append({"date": iso, "items": items})
     return out

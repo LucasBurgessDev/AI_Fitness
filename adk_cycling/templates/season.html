@@ -78,7 +78,7 @@
       ${S.missing.length && upcoming.length ? `<p class="sub" style="margin:0 0 1rem">For a time estimate, record ${S.missing.join(' and ')}.</p>` : ''}
       <section class="card"><h2>Bricks</h2>${S.bricks.length ? S.bricks.map(b => `<div class="row"><div>${b.ride_km} km ride, ${b.run_km} km run<small>${day(b.date)} · ${b.gap_min} min changeover</small></div>
         <span class="num">${b.run_pace_s ? clock(b.run_pace_s) + '/km' : ''}${b.slowdown_pct != null ? `<small style="text-align:right">${b.slowdown_pct > 0 ? b.slowdown_pct + '% slower' : b.slowdown_pct < 0 ? -b.slowdown_pct + '% faster' : 'same pace'}</small>` : ''}</span></div>`).join('') : '<p class="sub">A brick is a ride followed straight away by a run. Start one within 45 minutes of finishing a ride and it shows up here, with how much your legs faded.</p>'}</section>
-      <section class="card"><h2>Garmin setup</h2><ul class="setup"><li><b>Coach plan now:</b> ${esc(S.phase.garmin)}</li>
+      <section class="card"><h2>Garmin setup</h2><ul class="setup"><li><b>Sessions:</b> <a class="link" href="/settings#garmin">send them to your watch</a>, and follow the steps on the screen.</li>
         <li><b>Bricks:</b> record the ride on your bike computer. Save it, then start a run on the watch straight away.</li>
         <li><b>Race day:</b> if your watch has a multisport or duathlon profile, use it. If not, record run, ride and run separately, and this page rebuilds your splits and transitions from the gaps.</li>
         <li><b>Recording a ride on both devices</b> is fine. Training, Races and Running count it once.</li></ul></section>
