@@ -504,7 +504,8 @@ async def settings_post(request: Request):
 
     _KPI_KEYS = [
         "weekly_cycling_km", "weekly_running_km", "weekly_hours",
-        "weekly_active_days", "weekly_steps", "target_weight_kg", "target_body_fat_pct",
+        "weekly_active_days", "weekly_strength", "weekly_food_days", "weekly_steps",
+        "target_weight_kg", "target_body_fat_pct",
     ]
     kpis = {}
     for k in _KPI_KEYS:
@@ -1842,7 +1843,7 @@ async def _compute_goals_data(email: str) -> dict:
         (
             actuals_rows, prev_week_rows, history_rows,
             weight_rows, cal_week_rows, week_act_rows,
-            weekly_steps_rows,
+            weekly_steps_rows, extra,
         ) = await asyncio.gather(
             asyncio.to_thread(bq_cache.query, client, actuals_sql),
             asyncio.to_thread(bq_cache.query, client, prev_week_sql),
@@ -1851,6 +1852,7 @@ async def _compute_goals_data(email: str) -> dict:
             asyncio.to_thread(bq_cache.query, client, cal_week_sql),
             asyncio.to_thread(bq_cache.query, client, this_week_sql),
             asyncio.to_thread(bq_cache.query, client, weekly_steps_sql),
+            asyncio.to_thread(season_data.get_goal_weeks, date.today() - timedelta(days=date.today().weekday())),
         )
     except Exception as exc:
         LOGGER.exception("Goals analytics BQ error: %s", exc)
@@ -1891,6 +1893,8 @@ async def _compute_goals_data(email: str) -> dict:
     prev_week = _parse_actuals(prev_week_rows)
     actuals["steps"] = int(weekly_steps_rows[0]["total_steps"]) if weekly_steps_rows else 0
 
+    actuals.update({k: extra["weeks"][-1][k] for k in ("strength", "food_days")})
+
     weight_latest = None
     if weight_rows:
         r = weight_rows[0]
@@ -1898,6 +1902,7 @@ async def _compute_goals_data(email: str) -> dict:
             "weight_kg": round(float(r["weight_lbs"]) * _LBS_TO_KG, 1) if r["weight_lbs"] else None,
             "body_fat_pct": round(float(r["body_fat_pct"]), 1) if r["body_fat_pct"] else None,
             "date": str(r["date"]),
+            "start_kg": extra["start_kg"],
         }
 
     calories_week = {"days": 0, "net_per_day": None}
@@ -1923,7 +1928,8 @@ async def _compute_goals_data(email: str) -> dict:
             "running_km_adjusted": round(running_km + (running_elevation_m / 1000.0) * _ELEV_RATIO, 1),
         }
 
-    history = [_parse_history_row(r) for r in history_rows]
+    rode = {str(r["week_start"]): _parse_history_row(r) for r in history_rows}
+    history = [{**_parse_actuals([]), **rode.get(w["week_start"], {}), **w} for w in extra["weeks"]]
 
     this_week_activities = [
         {
@@ -1937,8 +1943,9 @@ async def _compute_goals_data(email: str) -> dict:
         for r in week_act_rows
     ]
 
+    import goals
     return {
-        "kpis": kpis,
+        "kpis": goals.for_stage(kpis, extra["phase"]),
         "actuals": actuals,
         "prev_week": prev_week,
         "weight_latest": weight_latest,
