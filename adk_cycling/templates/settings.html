@@ -46,12 +46,16 @@
 
   <form method="post" action="/settings" id="form">
     <div data-sec="goals" hidden>
-      <section class="card"><h2>Every week</h2>
-        <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_active_days_enabled" value="true" {% if k.get('weekly_active_days', {}).get('enabled') %}checked{% endif %}><span>Active days</span>
+      <section class="card"><h2>Every week</h2><p class="sub">Each one is a circle on your Goals page. Six, counting weight, fills it neatly.</p>
+        <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_active_days_enabled" value="true" {% if k.get('weekly_active_days', {}).get('enabled') %}checked{% endif %}><span>Active days<small>The rest are for resting</small></span>
           <span class="amount"><input type="number" inputmode="decimal" name="kpi_weekly_active_days_target" aria-label="Active days target" min="0" max="7" step="1" value="{{ num(k.get('weekly_active_days', {}).get('target') or 5) }}"><i>days</i></span></label>
+        <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_strength_enabled" value="true" {% if k.get('weekly_strength', {}).get('enabled') %}checked{% endif %}><span>Strength<small>Eases off when your plan does</small></span>
+          <span class="amount"><input type="number" inputmode="decimal" name="kpi_weekly_strength_target" aria-label="Strength sessions target" min="0" max="7" step="1" value="{{ num(k.get('weekly_strength', {}).get('target') or 2) }}"><i>times</i></span></label>
+        <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_food_days_enabled" value="true" {% if k.get('weekly_food_days', {}).get('enabled') %}checked{% endif %}><span>Food logged<small>Counts once the day is finished</small></span>
+          <span class="amount"><input type="number" inputmode="decimal" name="kpi_weekly_food_days_target" aria-label="Days of food logged target" min="0" max="7" step="1" value="{{ num(k.get('weekly_food_days', {}).get('target') or 6) }}"><i>days</i></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_steps_enabled" value="true" {% if k.get('weekly_steps', {}).get('enabled') %}checked{% endif %}><span>Steps</span>
           <span class="amount"><input type="number" inputmode="decimal" name="kpi_weekly_steps_target" aria-label="Steps target" min="0" max="200000" step="1000" value="{{ num(k.get('weekly_steps', {}).get('target') or 70000) }}"><i></i></span></label>
-        <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_hours_enabled" value="true" {% if k.get('weekly_hours', {}).get('enabled') %}checked{% endif %}><span>Active time</span>
+        <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_hours_enabled" value="true" {% if k.get('weekly_hours', {}).get('enabled') %}checked{% endif %}><span>Active time<small>Not shown as a circle</small></span>
           <span class="amount"><input type="number" inputmode="decimal" name="kpi_weekly_hours_target" aria-label="Active time target" min="0" max="100" step="0.5" value="{{ num(k.get('weekly_hours', {}).get('target') or 0) }}"><i>hours</i></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="kpi_weekly_cycling_km_enabled" value="true" {% if k.get('weekly_cycling_km', {}).get('enabled') %}checked{% endif %}><span>Cycling<small>Climbing counts extra</small></span>
           <span class="amount"><input type="number" inputmode="decimal" name="kpi_weekly_cycling_km_target" aria-label="Cycling target" min="0" max="5000" step="1" value="{{ num(k.get('weekly_cycling_km', {}).get('target') or 0) }}"><i>km</i></span></label>

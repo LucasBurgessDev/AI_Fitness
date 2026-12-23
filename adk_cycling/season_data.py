@@ -523,6 +523,22 @@ def get_review(week: str = "") -> dict[str, Any]:
             "newer": (monday + timedelta(days=7)).isoformat() if monday < latest else None}
 
 
+def get_goal_weeks(monday: date) -> dict[str, Any]:
+    """What the Goals circles need beyond the activity totals: see goals.py."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import achievements
+    import goals
+    days = max((today_local() - monday).days + 84, (today_local() - date.fromisoformat(achievements.WEIGHT_FROM)).days)
+    since = (today_local() - timedelta(days=days)).isoformat()
+    with ThreadPoolExecutor(3) as pool:
+        acts, stats = pool.submit(load_activities, days), pool.submit(load_stats, days)
+        food = pool.submit(_query, f"SELECT date FROM {food_days()} WHERE date >= '{since}' AND logged")
+        acts, stats, food = acts.result(), stats.result(), food.result()
+    return {"weeks": goals.weekly(monday, acts, stats, [r["date"] for r in food]), "start_kg": goals.start_weight(stats),
+            "phase": du.phase_for(today_local(), season_store.load()["races"], du.season_window(today_local()))}
+
+
 def get_patterns() -> dict[str, Any]:
     from concurrent.futures import ThreadPoolExecutor
 

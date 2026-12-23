@@ -19,6 +19,9 @@ WEIGHT_FROM = "2026-12-01"  # when this attempt started; earlier lows don't coun
 WEEKLY_GOALS = {
     "weekly_cycling_km": {"label": "Weekly cycling goal", "unit": "km", "actual": "cycling_km_adjusted"},
     "weekly_running_km": {"label": "Weekly running goal", "unit": "km", "actual": "running_km_adjusted"},
+    "weekly_active_days": {"label": "Weekly active days goal", "unit": "days", "actual": "active_days"},
+    "weekly_strength": {"label": "Weekly strength goal", "unit": "sessions", "actual": "strength"},
+    "weekly_food_days": {"label": "Weekly food logging goal", "unit": "days", "actual": "food_days"},
     "weekly_steps": {"label": "Weekly steps goal", "unit": "steps", "actual": "steps"},
 }
 
@@ -128,13 +131,15 @@ def collection(acts: list[dict], stats: list[dict], checkin_days: list[Any], foo
         out.append(w)
     value, earned = _total(ones(weeks.values()), [1, 5, 10, 25, 50, 100])
     out.append(_family("goals", "Health", "Weekly goals hit", "", [1, 5, 10, 25, 50, 100], value, earned,
-                       how="Cycling, running and steps goals"))
+                       how="Any of the weekly goals on your Goals page"))
     food = {str(d)[:10] for d in food_days}
     value, earned = _total(ones(food), [10, 50, 100, 200, 365])
     out.append(_family("food", "Health", "Days of food logged", "", [10, 50, 100, 200, 365], value, earned,
                        how="Any day with calories entered"))
 
-    streaks = {}
+    # Shown on the Goals page. Active days in a row isn't: it would reward never resting.
+    s = streak(food, today)
+    streaks = {"food": {"current": s["current"], "best": s["best"]}}
     for key, title, how, days in (
         ("active_days", "Active days in a row", "Any recorded activity", [a["date"] for a in acts]),
         ("sleep_goal", "Good sleep in a row", "Seven hours or more", [r["date"] for r in stats if (r.get("sleep_total_hr") or 0) >= 7]),
@@ -143,8 +148,9 @@ def collection(acts: list[dict], stats: list[dict], checkin_days: list[Any], foo
     ):
         s = streak(days, today)
         streaks[key] = {"current": s["current"], "best": s["best"]}
-        fam = _family(f"streak_{key}", "Streaks", title, "days", STREAK_TIERS, s["current"],
-                      {t: s["reached"][t] for t in STREAK_TIERS if t in s["reached"]}, how=how)
+        tiers = STREAK_TIERS if key != "active_days" else [t for t in STREAK_TIERS if t <= 3 or t in s["reached"]]
+        fam = _family(f"streak_{key}", "Streaks", title, "days", tiers, s["current"],
+                      {t: s["reached"][t] for t in tiers if t in s["reached"]}, how=how)
         out.append({**fam, "best": s["best"]})
 
     medals = [{"id": t["id"], "tier": t["tier"], "date": t["date"], "title": f["title"], "unit": f["unit"], "key": f["key"]}

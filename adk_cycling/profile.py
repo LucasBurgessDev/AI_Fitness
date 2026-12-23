@@ -58,7 +58,9 @@ DEFAULTS: dict[str, Any] = {
         "weekly_cycling_km":   {"target": 0.0, "enabled": False},
         "weekly_running_km":   {"target": 0.0, "enabled": False},
         "weekly_hours":        {"target": 0.0, "enabled": False},
-        "weekly_active_days":  {"target": 5,   "enabled": False},
+        "weekly_active_days":  {"target": 5,   "enabled": True},
+        "weekly_strength":     {"target": 2,   "enabled": True},
+        "weekly_food_days":    {"target": 6,   "enabled": True},
         "weekly_steps":        {"target": 0,   "enabled": False},
         "target_weight_kg":    {"target": 82.0, "enabled": True},
         "target_body_fat_pct": {"target": 0.0, "enabled": False},
@@ -93,11 +95,12 @@ def load() -> dict[str, Any]:
     blob = _get_blob()
     if blob is not None:
         try:
+            import goals
             data = json.loads(blob.download_as_text())
             merged = {**DEFAULTS, **data}
             # Deep-merge kpis so new default KPI entries aren't dropped when
             # the saved blob predates them being added to DEFAULTS.
-            merged["kpis"] = {**DEFAULTS.get("kpis", {}), **data.get("kpis", {})}
+            merged["kpis"] = {**DEFAULTS.get("kpis", {}), **goals.upgrade(data.get("kpis", {}))}
             # Same treatment for location — old blobs predate this field.
             merged["location"] = {**DEFAULTS.get("location", {}), **data.get("location", {})}
             _cache = merged

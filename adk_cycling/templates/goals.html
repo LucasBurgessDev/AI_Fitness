@@ -48,7 +48,7 @@
   .now-strip span { display: block; font-size: 0.75rem; font-weight: 500; color: var(--text-muted); margin-bottom: 0.1rem; }
 
   /* ── KPI grid ── */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1.25rem; margin-bottom: 1.75rem; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; margin-bottom: 1.75rem; }
   .kpi-card {
     background: var(--surface); border-radius: 16px; border: 1px solid var(--border);
     box-shadow: var(--shadow-md); padding: 1.25rem; display: flex; flex-direction: column; align-items: center; gap: 0.65rem;
@@ -393,13 +393,15 @@
     return cssVar('--accent');
   }
 
-  // weekly_hours intentionally excluded — user prefers not to show as KPI ring
+  // In the order they're shown. weekly_hours intentionally excluded — user prefers not to show as KPI ring
   const KPI_META = {
-    weekly_cycling_km:   { label: 'Cycling',    unit: 'km', decimals: 1 },
-    weekly_running_km:   { label: 'Running',    unit: 'km', decimals: 1 },
-    weekly_active_days:  { label: 'Active Days', unit: 'days', decimals: 0 },
-    weekly_steps:        { label: 'Steps',      unit: 'steps', decimals: 0 },
-    target_weight_kg:    { label: 'Weight',     unit: 'kg', decimals: 1, isTarget: true },
+    target_weight_kg:    { label: 'Weight',     unit: 'kg', decimals: 1, isTarget: true, week: 'weight_kg' },
+    weekly_food_days:    { label: 'Food logged', unit: 'days', decimals: 0, week: 'food_days' },
+    weekly_active_days:  { label: 'Active Days', unit: 'days', decimals: 0, week: 'active_days' },
+    weekly_running_km:   { label: 'Running',    unit: 'km', decimals: 1, week: 'running_km_adjusted' },
+    weekly_cycling_km:   { label: 'Cycling',    unit: 'km', decimals: 1, week: 'cycling_km_adjusted' },
+    weekly_strength:     { label: 'Strength',   unit: 'sessions', decimals: 0, week: 'strength' },
+    weekly_steps:        { label: 'Steps',      unit: 'steps', decimals: 0, week: 'steps' },
     target_body_fat_pct: { label: 'Body Fat',   unit: '%',  decimals: 1, isTarget: true },
   };
 
@@ -445,9 +447,7 @@
   function renderRings(kpis, actuals, weightLatest, history) {
     anyGoalHitThisRender = false;
     const grid = document.getElementById('kpi-grid');
-    const enabledKeys = Object.entries(kpis || {})
-      .filter(([k, v]) => v.enabled && KPI_META[k])
-      .map(([k]) => k);
+    const enabledKeys = Object.keys(KPI_META).filter(k => kpis?.[k]?.enabled);
 
     document.getElementById('empty-kpis').style.display = enabledKeys.length === 0 ? '' : 'none';
     grid.innerHTML = '';
@@ -458,12 +458,6 @@
       if (!meta) return;
       const target = cfg.target;
 
-      const ACTUALS_KEY = {
-        weekly_cycling_km: 'cycling_km_adjusted',
-        weekly_running_km: 'running_km_adjusted',
-        weekly_active_days: 'active_days',
-        weekly_steps: 'steps',
-      };
       const ELEV_ADJUSTED_KEYS = new Set(['weekly_cycling_km', 'weekly_running_km']);
       let actual = null;
       if (key === 'target_weight_kg' && weightLatest) {
@@ -471,12 +465,15 @@
       } else if (key === 'target_body_fat_pct' && weightLatest) {
         actual = weightLatest.body_fat_pct;
       } else {
-        actual = (actuals || {})[ACTUALS_KEY[key] || key] || 0;
+        actual = (actuals || {})[meta.week] || 0;
       }
 
       let pct = 0;
       if (target > 0) {
-        if (meta.isTarget) {
+        const from = key === 'target_weight_kg' && weightLatest ? weightLatest.start_kg : null;
+        if (from > target && actual != null) {  // how much of the loss is done, not how close 90 is to 82
+          pct = Math.max(0, Math.min(100, Math.round((from - actual) / (from - target) * 100)));
+        } else if (meta.isTarget) {
           pct = actual != null ? Math.min(100, Math.round((target / actual) * 100)) : 0;
         } else {
           pct = Math.min(100, Math.round((actual / target) * 100));
@@ -485,12 +482,7 @@
 
       const deg = Math.round(pct * 3.6);
       const color = ringColor(pct);
-      const hist = (history || []).map(w => {
-        if (key === 'weekly_cycling_km') return w.cycling_km_adjusted || 0;
-        if (key === 'weekly_running_km') return w.running_km_adjusted || 0;
-        if (key === 'weekly_active_days') return w.active_days || 0;
-        return 0;
-      });
+      const hist = (history || []).map(w => w[meta.week] ?? (meta.isTarget ? null : 0));
 
       const sparkId = `spark-${key}`;
       const actualFmt = actual != null ? actual.toLocaleString('en-GB', {maximumFractionDigits: meta.decimals}) : '—';
@@ -502,21 +494,23 @@
       if (meta.isTarget && actual != null) {
         const delta = (actual - target).toFixed(meta.decimals);
         const absDelta = Math.abs(parseFloat(delta));
-        const atGoal = absDelta < 0.1;
-        const overGoal = parseFloat(delta) > 0;
+        const atGoal = parseFloat(delta) < 0.1;
         hitGoal = atGoal;
         ringInner = `<div class="ring-pct" style="color:${color};font-size:1.1rem">${actualFmt}</div>
                      <div class="ring-actual">${meta.unit}</div>`;
         ringSubLabel = atGoal
           ? `<span style="color:var(--green)">At target ✓</span>`
-          : `${overGoal ? '+' : ''}${delta} ${meta.unit} vs target`;
+          : `${absDelta} ${meta.unit} to go to ${targetFmt}`;
       } else {
-        hitGoal = pct >= 100;
-        ringInner = `<div class="ring-pct" style="color:${color}">${pct}%</div>
-                     <div class="ring-actual">${actualFmt}${meta.unit === 'steps' ? '' : ' ' + meta.unit}</div>`;
+        const rest = 7 - target, off = target <= 0, noRest = key === 'weekly_active_days' && actual >= 7;
+        hitGoal = pct >= 100 && !noRest;
+        ringInner = `<div class="ring-pct" style="color:${color}">${off ? '–' : pct + '%'}</div>
+                     <div class="ring-actual">${meta.unit === 'sessions' && !off ? `${actualFmt} of ${targetFmt}` : meta.unit === 'steps' ? actualFmt : `${actualFmt} ${actual === 1 ? meta.unit.replace(/s$/, '') : meta.unit}`}</div>`;
         ringSubLabel = ELEV_ADJUSTED_KEYS.has(key)
           ? `Target: ${targetFmt} ${meta.unit} · <span title="Climbing counts extra toward this goal — 1m of elevation gain ≈ 8m of flat distance (Naismith's rule)" style="text-decoration:underline dotted;cursor:help">climbs count</span>`
-          : `Target: ${targetFmt} ${meta.unit}`;
+          : off ? 'None this week, by plan'
+          : key === 'weekly_active_days' ? (noRest ? 'No rest day this week' : `Target: ${targetFmt} days${rest > 0 ? `, ${rest} to rest` : ''}`)
+          : `Target: ${targetFmt} ${target === 1 ? meta.unit.replace(/s$/, '') : meta.unit}`;
       }
 
       const card = document.createElement('div');
@@ -544,7 +538,7 @@
             type: 'line',
             data: {
               labels: Array.from({length: hist.length}, (_, i) => i),
-              datasets: [{ data: hist, borderColor: color, backgroundColor: 'transparent', tension: 0.4, pointRadius: 0, borderWidth: 1.5 }],
+              datasets: [{ data: hist, borderColor: color, backgroundColor: 'transparent', tension: 0.4, pointRadius: 0, borderWidth: 1.5, spanGaps: true }],
             },
             options: {
               responsive: true, maintainAspectRatio: false,
@@ -563,7 +557,7 @@
     if (!streaks) { strip.style.display = 'none'; return; }
 
     const WIDGETS = [
-      { key: 'active_days', icon: '🏃', label: 'Active Days' },
+      { key: 'food',        icon: '🍽️', label: 'Food Logged' },
       { key: 'sleep_goal',  icon: '💤', label: 'Sleep Goal' },
       { key: 'step_goal',   icon: '👟', label: 'Steps' },
       { key: 'checkin',     icon: '✓',  label: 'Check-ins' },
