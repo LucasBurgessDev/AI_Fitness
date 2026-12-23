@@ -461,6 +461,22 @@ async def settings_get(request: Request):
     )
 
 
+@app.get("/api/calendars")
+async def api_calendars(request: Request):
+    """The Google calendars they can add events to, for Settings."""
+    session = _require_session(request)
+    import asyncio
+    import calendar_store
+    try:
+        found = await asyncio.to_thread(calendar_store.calendars, session["email"], True)
+    except calendar_store.NotConnected:
+        raise HTTPException(status_code=409, detail="Google Calendar isn't connected. Sign out and back in to connect it.")
+    except Exception as exc:
+        LOGGER.warning("Could not list calendars: %s", exc)
+        raise HTTPException(status_code=502, detail="Couldn't load your calendars. Try again later.")
+    return JSONResponse([{"id": "" if c["id"] == "primary" else c["id"], "name": c["name"]} for c in found if c["writable"]])
+
+
 @app.post("/settings", response_class=HTMLResponse)
 async def settings_post(request: Request):
     session = _get_session(request)
@@ -499,6 +515,17 @@ async def settings_post(request: Request):
             target = 0.0
         kpis[k] = {"target": target, "enabled": enabled}
 
+    calendar = current_profile.get("calendar") or {}
+    calendar_id = form.get("calendar_id", calendar.get("id", ""))
+    if calendar_id != calendar.get("id", ""):
+        import asyncio
+        import calendar_store
+        try:
+            calendar = await asyncio.to_thread(calendar_store.find_calendar, session["email"], calendar_id) if calendar_id else {}
+        except Exception as exc:
+            LOGGER.warning("Could not change calendar: %s", exc)
+            location_error = location_error or "Couldn't switch to that calendar. Everything else was saved."
+
     new_profile = {
         **current_profile,  # keep anything this form doesn't show
         "ftp": float(form.get("ftp", 191)),
@@ -510,6 +537,7 @@ async def settings_post(request: Request):
         "equipment": (form.get("equipment", "") or "").strip(),
         "location": location,
         "commute_days": [i for i in range(5) if form.get(f"commute_{i}") == "true"] if form.get("commute_shown") else current_profile.get("commute_days", []),
+        "calendar": {"id": calendar.get("id", ""), "name": calendar.get("name", "")},
         "reminders": {
             "morning_checkin_enabled": form.get("morning_checkin_enabled") == "true",
             "morning_checkin_time": form.get("morning_checkin_time", "07:30"),
@@ -2008,7 +2036,7 @@ async def api_plan_sync_calendar(request: Request):
         updated = list(sessions)
         todo = [i for i, s in enumerate(sessions)
                 if s.get("session_type") != "rest" and s.get("date", "") >= today_iso and not s.get("calendar_event_id")]
-        results = calendar_store.create_events(session["email"], [sessions[i] for i in todo])
+        results = calendar_store.create_events(session["email"], [sessions[i] for i in todo], calendar_store.default_calendar()["id"])
         for i, r in zip(todo, results):
             if r["ok"]:
                 updated[i] = {**sessions[i], "calendar_event_id": r["event_id"]}

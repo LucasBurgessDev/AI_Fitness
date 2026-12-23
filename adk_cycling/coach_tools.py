@@ -75,19 +75,22 @@ async def show_card(name: str, detail: str = "") -> dict:
     return await _card(SEEN, coach_cards.CARDS[name], detail or "")
 
 
-async def offer_calendar_event(title: str, date: str, start_time: str, minutes: int, notes: str = "", session_id: str = "") -> dict:
-    """Offer to put something in Google Calendar. The user taps a button to confirm.
-    Check list_calendar_events first so it doesn't clash.
+def calendar_offer(email: str) -> Callable:
+    async def offer_calendar_event(title: str, date: str, start_time: str, minutes: int, notes: str = "", session_id: str = "", calendar: str = "") -> dict:
+        """Offer to put something in Google Calendar. The user taps a button to confirm.
+        Check list_calendar_events first so it doesn't clash.
 
-    Args:
-        title: e.g. "Easy run"
-        date: YYYY-MM-DD
-        start_time: HH:MM, 24-hour
-        minutes: How long.
-        notes: Optional.
-        session_id: The plan session's id, from get_week_plan, if it's one of those.
-    """
-    return await _card(OFFERED, coach_actions.offer_calendar, title, date, start_time, minutes, notes, session_id)
+        Args:
+            title: e.g. "Easy run"
+            date: YYYY-MM-DD
+            start_time: HH:MM, 24-hour
+            minutes: How long.
+            notes: Optional.
+            session_id: The plan session's id, from get_week_plan, if it's one of those.
+            calendar: The name of the calendar, only if they said which one. Empty uses their usual one.
+        """
+        return await _card(OFFERED, coach_actions.offer_calendar, title, date, start_time, minutes, notes, session_id, calendar, email)
+    return offer_calendar_event
 
 
 class Change(BaseModel):
@@ -195,5 +198,5 @@ async def get_check_ins(days: int = 14) -> str:
     return await _read(rows)
 
 
-ALL = [show_chart, show_card, offer_calendar_event, get_week_plan, offer_week_changes, offer_session_done, offer_food_log,
+ALL = [show_chart, show_card, get_week_plan, offer_week_changes, offer_session_done, offer_food_log,
        offer_sore_spot_log, get_week_review, get_sleep_patterns, get_check_ins]

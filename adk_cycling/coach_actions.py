@@ -36,7 +36,9 @@ def _plan_session(session_id: str = "", day: str = "") -> dict:
     return found[0]
 
 
-def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: str = "", session_id: str = "") -> dict:
+def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: str = "", session_id: str = "",
+                   calendar: str = "", email: str = "") -> dict:
+    import calendar_store
     day, start = date.fromisoformat(day).isoformat(), time.fromisoformat(start_time).strftime("%H:%M")
     if not 5 <= int(minutes) <= 720:
         raise ValueError("minutes must be between 5 and 720.")
@@ -44,8 +46,15 @@ def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: s
         session_id = ""  # only Garmin sessions keep a link to their event
     if session_id:
         _plan_session(session_id)
-    return _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min", "Add to calendar",
-                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id})
+    try:
+        cal = calendar_store.find_calendar(email, calendar) if calendar.strip() else calendar_store.default_calendar()
+    except calendar_store.NotConnected:
+        raise ValueError("Their calendar isn't connected. They need to sign out and back in.")
+    main = cal["id"] == calendar_store.MAIN["id"]
+    return _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min" + ("" if main else f", on {cal['name']}"),
+                  "Add to calendar" if main or len(cal["name"]) > 24 else f"Add to {cal['name']}",
+                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id,
+                   "calendar_id": cal["id"], "calendar_name": "" if main else cal["name"]})
 
 
 def offer_week_changes(summary: str, changes: list[dict]) -> dict:
@@ -99,9 +108,12 @@ def run(email: str, action: dict) -> str:
         import calendar_store
         import plan_store
         r = calendar_store.create_event_for_session(email, {"title": a["title"], "date": a["day"], "target_duration_min": a["minutes"], "note": a["notes"]},
-                                                    start_time=a["start_time"], event_id=action["id"])
+                                                    start_time=a["start_time"], event_id=action["id"], calendar_id=a.get("calendar_id") or "primary")
+        where = a.get("calendar_name") or "your calendar"
         if r.get("not_connected"):
             raise ValueError("Your calendar isn't connected. Sign out and back in to connect it.")
+        if r.get("denied"):
+            raise ValueError(f"You can't add events to {where}. Its owner may have changed your access.")
         if not r.get("ok"):
             raise ValueError("Google Calendar didn't accept that. Try again.")
         if a.get("session_id"):
@@ -110,7 +122,7 @@ def run(email: str, action: dict) -> str:
                 plan_store.save({**plan, "sessions": [{**s, "calendar_event_id": r["event_id"]} if s["id"] == a["session_id"] else s for s in plan["sessions"]]})
             except Exception as exc:  # the event exists, so don't report a failure
                 LOGGER.warning("Could not link the calendar event: %s", exc)
-        return "Added to your calendar"
+        return f"Added to {where}"
     if kind == "week":
         import season_data
         season_data.save_week(a["changes"], a["base"])

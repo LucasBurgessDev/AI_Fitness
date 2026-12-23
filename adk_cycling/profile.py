@@ -40,6 +40,7 @@ DEFAULTS: dict[str, Any] = {
         "lon": -0.2158,
     },
     "commute_days": [0, 1],  # weekdays usually cycled to work, 0 is Monday
+    "calendar": {"id": "", "name": ""},  # where events go; empty is the main Google calendar
     "reminders": {
         "morning_checkin_enabled": False,
         "morning_checkin_time": "07:30",
