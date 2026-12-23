@@ -806,6 +806,7 @@ DEFICIT = {
     "off": {"rest": 300, "easy": 300, "hard": 0},
 }  # taper and recover: none
 PROTEIN_G_PER_KG = 1.8  # upper half of the usual range, to protect muscle in a deficit
+KCAL_PER_KG = 7700
 MAX_LOSS_PCT_WEEK = 0.8  # faster than this and the food target goes up
 DEFAULT_KCAL_PER_MIN = {"run": 11.0, "ride": 8.5, "strength": 5.0}  # ASSUMPTION until history exists
 
@@ -827,10 +828,11 @@ def day_type(today: date, sessions: list[dict], races: list[dict]) -> str:
 
 def fuel_target(kind: str, weight_kg: float, stats: list[dict], activities: list[dict],
                 sessions: list[dict], phase: str, today: date, weight: Optional[dict] = None,
-                big_meal: str = "") -> Optional[dict]:
+                big_meal: str = "", drift: int = 0) -> Optional[dict]:
     """Today's food target: usual non-training burn + today's session − a deficit
     that shrinks to zero on days that matter. Never below resting burn. big_meal is the
-    name of a dinner out: no deficit that day, because a week is what counts."""
+    name of a dinner out: no deficit that day, because a week is what counts. drift is
+    from food_drift, and only ever adjusts a deficit that's already there."""
     full_days = [r for r in stats if 0 < (today - _d(r["date"])).days <= 21
                  and r.get("cals_total") and r.get("cals_active") is not None]
     if len(full_days) < 5:
@@ -862,6 +864,8 @@ def fuel_target(kind: str, weight_kg: float, stats: list[dict], activities: list
     f = FUEL[kind]
     status = (weight or {}).get("status")
     gap = 0 if status in ("reached", "too_fast") or big_meal else DEFICIT.get(phase, {}).get(kind, 0)
+    drift = max(drift, -gap) if gap else 0
+    gap += drift
     # Never below resting burn: training on less than that isn't health.
     kcal = max(everyday + session_kcal - gap, resting)
     why = f["why"]
@@ -876,11 +880,37 @@ def fuel_target(kind: str, weight_kg: float, stats: list[dict], activities: list
         "kcal": int(round(kcal, -1)), "carbs_g": round(f["carbs"] * weight_kg),
         "protein_g": round(PROTEIN_G_PER_KG * weight_kg),
         "everyday_kcal": int(round(everyday, -1)), "session_kcal": int(round(session_kcal, -1)),
-        "deficit_kcal": int(round(max(everyday + session_kcal - kcal, 0), -1)),
+        "deficit_kcal": int(round(max(everyday + session_kcal - kcal, 0), -1)), "drift_kcal": drift,
     }
 
 
 # ── Weight and everyday health ───────────────────────────────────────────────
+
+DRIFT_DAYS = 42
+
+
+def food_drift(stats: list[dict], food: list[dict], today: date) -> int:
+    """What the scales say about the food log, in kcal a day. Positive: weight is coming
+    off slower than the log says it should, as when portions run bigger than they look.
+
+    Weight is noisy, so this wants six weeks of both, ignores anything the scatter in the
+    weigh-ins could explain, and then corrects only half of it, at most 200."""
+    age = lambda r: (today - _d(r["date"])).days
+    kg = [(-age(r), r["weight_lbs"] / 2.20462) for r in stats if r.get("weight_lbs") and 0 <= age(r) <= DRIFT_DAYS]
+    burned = {str(r["date"])[:10]: r["cals_total"] for r in stats if r.get("cals_total")}
+    gaps = [burned[d] - r["calories_eaten"] for r in food if r.get("calories_eaten") and 0 < age(r) <= DRIFT_DAYS
+            and (d := str(r["date"])[:10]) in burned]
+    if len(kg) < 8 or max(x for x, _ in kg) - min(x for x, _ in kg) < 28 or len(gaps) < 21:
+        return 0
+    mx, my = mean(x for x, _ in kg), mean(y for _, y in kg)
+    sxx = sum((x - mx) ** 2 for x, _ in kg)
+    slope = sum((x - mx) * (y - my) for x, y in kg) / sxx
+    scatter = (sum((y - my - slope * (x - mx)) ** 2 for x, y in kg) / (len(kg) - 2) / sxx) ** 0.5
+    off = mean(gaps) + slope * KCAL_PER_KG
+    if abs(off) < max(150, 2 * scatter * KCAL_PER_KG):
+        return 0
+    return int(round(max(-200, min(200, off / 2)), -1))
+
 
 def weight_path(stats: list[dict], target_kg: float, today: date) -> Optional[dict]:
     """Seven-day average against the goal, and the trend over the last four weeks.

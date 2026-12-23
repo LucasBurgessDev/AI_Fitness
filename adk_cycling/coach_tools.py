@@ -142,8 +142,8 @@ async def offer_session_done(session_id: str, note: str = "") -> dict:
 
 
 async def offer_food_log(what: str, calories: int, protein_g: int) -> dict:
-    """Offer to add a meal's protein to today, after estimating a photo or description of
-    food they are eating or have eaten today.
+    """Offer to log a meal to today, after estimating a photo or description of food they
+    are eating or have eaten today. One offer per meal, with everything in it.
 
     Args:
         what: The meal in a few words.

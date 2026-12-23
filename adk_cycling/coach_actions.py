@@ -84,13 +84,13 @@ def offer_session_done(session_id: str, note: str = "") -> dict:
 
 
 def offer_food(what: str, calories: int, protein_g: int) -> dict:
-    """Calories normally come from MyFitnessPal, so the button only adds the protein it
-    doesn't pass on. Typing calories in here as well would replace MyFitnessPal's total."""
+    """Adds it to that day's meals on the Food page."""
     kcal, protein = int(calories), int(protein_g)
-    if not (0 < kcal <= 5000 and 0 < protein <= 400):
+    if not (0 < kcal <= 5000 and 0 <= protein <= 400):
         raise ValueError("Those amounts don't look right.")
-    return _offer("protein", what[:120], f"About {kcal:,} kcal and {protein} g of protein. Log the calories in MyFitnessPal as usual.",
-                  f"Add {protein} g protein to today", {"protein_g": protein})
+    import season_data
+    return _offer("meal", what[:80], f"About {kcal:,} kcal and {protein} g of protein.", "Add to today's food",
+                  {"kcal": kcal, "protein_g": protein, "day": season_data.today_local().isoformat()})
 
 
 def offer_sore_spot(area: str, pain: int) -> dict:
@@ -139,7 +139,18 @@ def run(email: str, action: dict) -> str:
         if not said.startswith("Logged"):
             raise ValueError(said)
         return "Marked as done"
-    if kind == "protein":
+    if kind == "meal":
+        import food_log
+        now = food_log.save(email, a["day"], {"id": action["id"], "title": action["title"], "how": "coach",
+                                              "items": [{"name": action["title"], "kcal": a["kcal"], "protein_g": a["protein_g"]}]})
+        said = f"Added. {food_log.totals(now)['kcal']:,} kcal so far"
+        try:
+            also = next((b for b in food_log.both(email, date.fromisoformat(a["day"]), 0) if b["day"] == a["day"]), None)
+        except Exception as exc:
+            LOGGER.warning("MyFitnessPal check skipped: %s", exc)
+            also = None
+        return said + (f". MyFitnessPal also has {also['kcal']:,} for that day, which isn't counted. Sort it on the Food page" if also else "")
+    if kind == "protein":  # offers from before meals could be logged here
         import season_data
         season_data.save_food(season_data.today_local().isoformat(), {"protein_g": a["protein_g"]}, add=True)
         return f"Added {a['protein_g']} g"
