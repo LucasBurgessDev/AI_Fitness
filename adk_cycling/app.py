@@ -461,6 +461,37 @@ async def settings_get(request: Request):
     )
 
 
+@app.get("/api/garmin/sessions")
+async def api_garmin_sessions(request: Request):
+    """Whether the app's sessions go to their Garmin, and how that's going."""
+    _require_session(request)
+    import asyncio
+    import garmin_send
+    try:
+        return JSONResponse(await asyncio.to_thread(garmin_send.status))
+    except Exception as exc:
+        LOGGER.warning("Garmin session status unavailable: %s", exc)
+        raise HTTPException(status_code=502, detail="Couldn't check your Garmin sessions. Try again later.")
+
+
+@app.post("/api/garmin/sessions")
+async def api_garmin_sessions_switch(request: Request):
+    """Switch sending on or off, and do it now. Off takes away what was sent."""
+    _require_session(request)
+    import asyncio
+    import garmin_send
+    body = await request.json()
+    if not isinstance(body.get("on"), bool):
+        raise HTTPException(status_code=400, detail="Choose on or off.")
+    try:
+        await asyncio.to_thread(garmin_send.switch, body["on"])
+        await asyncio.to_thread(garmin_send.sync)
+        return JSONResponse(await asyncio.to_thread(garmin_send.status))
+    except Exception as exc:
+        LOGGER.exception("Garmin session switch failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Couldn't change that. Try again.")
+
+
 @app.get("/api/calendars")
 async def api_calendars(request: Request):
     """The Google calendars they can add events to, for Settings."""
@@ -800,6 +831,9 @@ async def api_body_check(request: Request):
     entry = {"legs": legs, "ill": bool(body.get("ill")), "niggles": niggles, "note": str(body.get("note") or "")[:500]}
     day = season_data.today_local().isoformat()
     await _season_update(lambda d: d["body_log"].__setitem__(day, entry))
+    import asyncio
+    import garmin_send
+    await asyncio.to_thread(garmin_send.ask)  # sore legs change today's session
     return JSONResponse({"ok": True})
 
 
@@ -2668,6 +2702,13 @@ async def send_reminders():
 
         total_sent += await _check_goal_achievements(email, subs, private_key, now.hour)
         total_sent += await _check_plan_milestones(email, subs, private_key)
+
+    import asyncio
+    import garmin_send
+    try:
+        await asyncio.to_thread(garmin_send.tick)
+    except Exception as exc:
+        LOGGER.warning("Garmin sessions not checked: %s", exc)
 
     LOGGER.info("send-reminders: sent %d notifications at %s", total_sent, current_hhmm)
     return JSONResponse({"sent": total_sent, "time": current_hhmm})

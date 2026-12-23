@@ -44,6 +44,10 @@ GARMIN_PHRASE_TO_SESSION_TYPE: dict[str, str] = {
     "OPENERS": "openers",
 }
 _DEFAULT_SESSION_TYPE = "endurance"
+# Part of a phrase, for the many variants not in the tables (ANAEROBIC_CAPACITY was shown
+# as a steady ride, so nothing kept the day after it easy). First match wins.
+_PHRASE_PARTS = [("ANAEROBIC", "intervals"), ("VO2", "intervals"), ("SPRINT", "intervals"), ("INTERVAL", "intervals"), ("THRESHOLD", "LACTATE_THRESHOLD"),
+                 ("TEMPO", "TEMPO"), ("RECOVERY", "RECOVERY"), ("LONG", "LONG_WORKOUT")]
 _DEFAULT_RUNNING_SESSION_TYPE = "easy_run"
 
 # Same running-vs-cycling session_type split plan_generator.py already defines,
@@ -59,6 +63,13 @@ _RUNNING_PHRASE_MAP: dict[str, str] = {
     "VO2MAX": "intervals",
     "RACE_PACE": "race_pace_long_run",
 }
+
+
+def _session_type(phrase: Optional[str], table: dict[str, str], default: str) -> str:
+    if phrase in table:
+        return table[phrase]
+    part = next((t for p, t in _PHRASE_PARTS if p in (phrase or "")), None)
+    return table.get(part, part) if part else default
 
 
 def _session_date(task: dict) -> Optional[str]:
@@ -125,9 +136,9 @@ def _translate_task(task: dict, discipline: str, equipment_text: str) -> Optiona
     elif discipline in ("swimming", "strength"):
         session_type = "cross_train"
     elif discipline == "running":
-        session_type = _RUNNING_PHRASE_MAP.get(phrase, _DEFAULT_RUNNING_SESSION_TYPE)
+        session_type = _session_type(phrase, _RUNNING_PHRASE_MAP, _DEFAULT_RUNNING_SESSION_TYPE)
     else:
-        session_type = GARMIN_PHRASE_TO_SESSION_TYPE.get(phrase, _DEFAULT_SESSION_TYPE)
+        session_type = _session_type(phrase, GARMIN_PHRASE_TO_SESSION_TYPE, _DEFAULT_SESSION_TYPE)
 
     title, description = plan_generator.PLAIN_LABELS.get(
         session_type, (session_type.replace("_", " ").title(), ""),

@@ -37,7 +37,7 @@
     <a href="#reminders"><span>Reminders<small id="s-reminders"></small></span></a>
     <a href="#you"><span>About you<small id="s-you"></small></span></a>
     <a href="#coach"><span>Coach<small>What it knows about you</small></span></a>
-    <a href="#garmin"><span>Garmin<small>Fetch your latest data now</small></span></a>
+    <a href="#garmin"><span>Garmin<small>Sessions on your watch, and fetching data</small></span></a>
   </nav>
   <div class="card menu" data-sec=""><a href="/logout"><span>Sign out</span></a></div>
 
@@ -110,7 +110,10 @@
   <section class="card" data-sec="coach" hidden id="memory-card"><h2>What the coach has noted</h2>
     <div id="memory-filters" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-bottom:0.9rem"></div><div id="memory-list" class="sub">Loading…</div></section>
 
-  <section class="card" data-sec="garmin" hidden><p class="sub">Your data updates every hour from 6am. Use this if you've just finished something.</p>
+  <section class="card" data-sec="garmin" hidden>
+    <label class="opt"><input type="checkbox" class="sw" id="watch" disabled><span>Send sessions to my Garmin<small>The next 7 days of the app's runs, rides and strength go in your Garmin calendar, and move when your week does. Garmin Coach sessions are there already.</small></span></label>
+    <p id="watch-status" class="sub" role="status" style="margin-top:0.6rem">Checking…</p></section>
+  <section class="card" data-sec="garmin" hidden><h2>Your data</h2><p class="sub">Your data updates every hour from 6am. Use this if you've just finished something.</p>
     <div class="btns"><button type="button" class="btn" id="sync-btn" onclick="syncGarminData()">Fetch now</button></div><p id="sync-status" class="sub" style="margin-top:0.6rem" role="status"></p></section>
 </main>
 {% endblock %}
@@ -128,11 +131,13 @@
       pick.replaceChildren(...[...d, ...gone].map(c => new Option(c.name, c.id))); pick.value = chosen;
     } catch (e) { $('calendar-note').textContent = e.message || "Couldn't load your calendars."; }
   }
+  let watchLoaded = false;
   function show() {
     const sec = location.hash.slice(1) in TITLES ? location.hash.slice(1) : '';
     document.querySelectorAll('[data-sec]').forEach(e => { e.hidden = e.dataset.sec !== sec; });
     $('title').textContent = TITLES[sec]; $('back').hidden = !sec; summaries(); scrollTo(0, 0);
     if (sec === 'coach' && !memoryLoaded) { memoryLoaded = true; loadMemory(''); loadCalendars(); }
+    if (sec === 'garmin' && !watchLoaded) { watchLoaded = true; loadWatch(); }
   }
   function summaries() {
     const count = s => [...form.querySelectorAll(`[data-sec="${s}"] .sw:checked`)].length;
@@ -324,6 +329,22 @@
   }
 
   
+  // ---- Sessions on the watch ----
+  const watch = $('watch');
+  function drawWatch(d) {
+    watch.checked = d.on; watch.disabled = false;
+    const n = d.count, clash = d.clash.map(c => `${new Date(c.date + 'T12:00').toLocaleDateString('en-GB', {weekday: 'long'})}'s ${c.title} wasn't sent because Garmin already has ${c.theirs}.`);
+    $('watch-status').textContent = d.error ? d.error : !d.on ? (n ? 'Taking them off your Garmin…' : 'Off.') : [n ? `${n} session${n === 1 ? '' : 's'} on your Garmin. Sync your watch in Garmin Connect to see ${n === 1 ? 'it' : 'them'}.` : d.last ? 'Nothing to send this week.' : 'Sending within a few minutes.', ...clash].join(' ');
+    $('watch-status').style.color = d.error ? 'var(--watts)' : '';
+  }
+  async function loadWatch(opts) {
+    try {
+      const res = await fetch('/api/garmin/sessions', opts), d = await res.json(); if (!res.ok) throw new Error(d.detail);
+      drawWatch(d);
+    } catch (e) { $('watch-status').textContent = e.message; $('watch-status').style.color = 'var(--watts)'; if (opts) { watch.checked = !watch.checked; watch.disabled = false; } }
+  }
+  watch.onchange = () => { watch.disabled = true; $('watch-status').style.color = ''; $('watch-status').textContent = watch.checked ? 'Sending your week…' : 'Taking them off…'; loadWatch({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on: watch.checked})}); };
+
   // ---- Garmin sync ----
   const syncBtn = document.getElementById('sync-btn');
   const syncStatus = document.getElementById('sync-status');
