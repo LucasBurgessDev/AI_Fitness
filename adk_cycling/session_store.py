@@ -17,10 +17,12 @@ Session JSON shape:
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any
 
@@ -30,6 +32,8 @@ _GCS_BUCKET = os.environ.get("GCS_PROFILE_BUCKET", "")
 _SESSION_PREFIX = "cycling-coach/sessions"
 _MAX_SESSIONS = 100
 _RESTORE_MESSAGES = 20
+_client = None  # shared: a new one signs in and connects from scratch
+_writing = threading.Lock()  # a tapped button and a finished answer can save at the same moment
 
 
 def _email_safe(email: str) -> str:
@@ -43,18 +47,32 @@ def _blob_path(email: str, session_id: str) -> str:
 def _get_client():
     if not _GCS_BUCKET:
         return None, None
+    global _client
     try:
-        from google.cloud import storage
-        client = storage.Client()
-        bucket = client.bucket(_GCS_BUCKET)
-        return client, bucket
+        if _client is None:
+            from google.cloud import storage
+            _client = storage.Client()
+        return _client, _client.bucket(_GCS_BUCKET)
     except Exception as exc:
         LOGGER.warning("GCS unavailable: %s", exc)
         return None, None
 
 
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def locked(*args, **kwargs):
+        with _writing:
+            return fn(*args, **kwargs)
+    return locked
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _save(blob, session: dict) -> None:
+    from google.cloud.storage.retry import DEFAULT_RETRY
+    blob.upload_from_string(json.dumps(session, indent=2, ensure_ascii=False), content_type="application/json", retry=DEFAULT_RETRY)
 
 
 def create_session(email: str, session_id: str) -> dict:
@@ -71,10 +89,7 @@ def create_session(email: str, session_id: str) -> dict:
     if bucket is not None:
         try:
             blob = bucket.blob(_blob_path(email, session_id))
-            blob.upload_from_string(
-                json.dumps(session, indent=2, ensure_ascii=False),
-                content_type="application/json",
-            )
+            _save(blob, session)
         except Exception as exc:
             LOGGER.error("session_store.create_session error: %s", exc)
     return session
@@ -85,16 +100,17 @@ def load_session(email: str, session_id: str) -> dict | None:
     _, bucket = _get_client()
     if bucket is None:
         return None
+    from google.api_core.exceptions import NotFound
     try:
-        blob = bucket.blob(_blob_path(email, session_id))
-        if not blob.exists():
-            return None
-        return json.loads(blob.download_as_text())
+        return json.loads(bucket.blob(_blob_path(email, session_id)).download_as_text())
+    except NotFound:
+        return None
     except Exception as exc:
         LOGGER.error("session_store.load_session error: %s", exc)
         return None
 
 
+@_one_at_a_time
 def append_exchange(email: str, session_id: str, messages: list[dict]) -> None:
     """Read-modify-write: add messages ({role, content, and maybe cards, photos, next})."""
     _, bucket = _get_client()
@@ -118,11 +134,12 @@ def append_exchange(email: str, session_id: str, messages: list[dict]) -> None:
             if m["role"] == "user" and session.get("title") == "New conversation":
                 session["title"] = m["content"][:60] or "Photo"
         session["updated_at"] = _now_iso()
-        blob.upload_from_string(json.dumps(session, indent=2, ensure_ascii=False), content_type="application/json")
+        _save(blob, session)
     except Exception as exc:
         LOGGER.error("session_store.append_exchange error: %s", exc)
 
 
+@_one_at_a_time
 def update_card(email: str, session_id: str, card: dict) -> None:
     """Replace a card in a saved conversation, matched on its id."""
     _, bucket = _get_client()
@@ -133,7 +150,7 @@ def update_card(email: str, session_id: str, card: dict) -> None:
     for m in session["messages"]:
         if m.get("cards"):
             m["cards"] = [card if c["id"] == card["id"] else c for c in m["cards"]]
-    blob.upload_from_string(json.dumps(session, indent=2, ensure_ascii=False), content_type="application/json")
+    _save(blob, session)
 
 
 def list_sessions(email: str) -> list[dict]:
@@ -176,6 +193,7 @@ def list_sessions(email: str) -> list[dict]:
         return []
 
 
+@_one_at_a_time
 def rename_session(email: str, session_id: str, new_title: str) -> None:
     """Update the title of a session in GCS."""
     _, bucket = _get_client()
@@ -188,10 +206,7 @@ def rename_session(email: str, session_id: str, new_title: str) -> None:
         session = json.loads(blob.download_as_text())
         session["title"] = new_title[:80]
         session["updated_at"] = _now_iso()
-        blob.upload_from_string(
-            json.dumps(session, indent=2, ensure_ascii=False),
-            content_type="application/json",
-        )
+        _save(blob, session)
     except Exception as exc:
         LOGGER.error("session_store.rename_session error: %s", exc)
 

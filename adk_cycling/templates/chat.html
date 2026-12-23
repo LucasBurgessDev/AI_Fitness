@@ -104,6 +104,11 @@
   #message-input::placeholder { color: var(--text-muted); }
   #send { width: 42px; height: 42px; flex-shrink: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--ground); display: grid; place-items: center; cursor: pointer; }
   #send:disabled { background: var(--surface-2); color: var(--text-muted); cursor: default; } #send svg { width: 20px; height: 20px; }
+  .box #stop { width: 42px; height: 42px; flex-shrink: 0; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text); display: grid; place-items: center; cursor: pointer; } #stop svg { width: 20px; height: 20px; }
+  #queue { list-style: none; max-height: 30vh; overflow-y: auto; margin: 0 0 0.5rem; padding: 0.2rem 0.2rem 0.2rem 1.1rem; background: var(--surface); border: 1px dashed var(--border); border-radius: 18px; }
+  #queue li { display: flex; align-items: center; gap: 0.6rem; } #queue li + li { border-top: 1px solid var(--border); } #queue li > span { font-size: 0.76rem; color: var(--text-muted); flex: none; }
+  #queue .edit { flex: 1; min-width: 0; min-height: 44px; background: none; border: 0; color: var(--text); font: 0.9rem 'Inter', sans-serif; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  #queue :focus-visible, #stop:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
   #latest { position: absolute; left: 50%; top: -2.9rem; transform: translateX(-50%); background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 20px; padding: 0.5rem 0.95rem; font: 500 0.82rem 'Inter', sans-serif; cursor: pointer; box-shadow: var(--shadow-md); }
 
   /* ── Past conversations ── */
@@ -136,10 +141,11 @@
     </div>
     <div class="compose">
       <button id="latest" hidden>Jump to latest</button>
+      <ul id="queue" aria-label="Messages waiting to send" hidden></ul>
       <div id="tray" hidden></div><div id="tray-msg" role="alert" hidden></div>
       <input type="file" id="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <div class="box"><button class="act" id="cam" aria-label="Add a photo">{{ svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/>') }}</button><textarea id="message-input" rows="1" placeholder="Ask your coach" aria-label="Message"></textarea>
-        <button id="send" aria-label="Send" disabled></button></div>
+        <button id="stop" aria-label="Stop" hidden></button><button id="send" aria-label="Send" disabled></button></div>
     </div>
   </div>
 </main>
@@ -248,11 +254,12 @@
     if (c.state !== 'open') return;
     const act = async dismiss => {
       const said = box.querySelector('.said'), all = box.querySelectorAll('button'); all.forEach(b => b.disabled = true); said.hidden = true;
+      const yes = box.querySelector('.yes'); if (!dismiss) yes.textContent = c.kind === 'calendar' ? 'Adding…' : 'Saving…';
       try {
         const res = await fetch('/api/chat/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: convId, card_id: c.id, dismiss})}), d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.detail || "Couldn't do that. Try again.");
         drawOffer(box, d, true);
-      } catch (e) { said.textContent = e.message; said.hidden = false; all.forEach(b => b.disabled = false); }
+      } catch (e) { said.textContent = e.message; said.hidden = false; yes.textContent = c.button; all.forEach(b => b.disabled = false); }
     };
     box.querySelector('.yes').onclick = () => act(false); box.querySelector('.no').onclick = () => act(true);
   }
@@ -274,7 +281,7 @@
   scroller.addEventListener('scroll', () => { follow = atEnd(); $('latest').hidden = follow || messages.hidden; });
   // Stops with their question at the top, so a long answer is read from its start.
   const toEnd = force => {
-    if (force) follow = true; if (!follow) return;
+    if (force) follow = true; if (!follow) { $('latest').hidden = atEnd(); return; }
     const asked = [...messages.querySelectorAll('.you, .pics')].at(-1), q = asked?.previousElementSibling?.matches('.pics') ? asked.previousElementSibling : asked;
     scroller.scrollTop = Math.min(scroller.scrollHeight, q ? scroller.scrollTop + q.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12 : Infinity);
   };
@@ -310,18 +317,43 @@
     get_plan_progress: 'Checking your plan progress', get_weather_forecast: 'Checking the weather', create_training_plan: 'Building your plan',
   };
 
-  async function send(text, retry) {
+  // ── Messages written while the coach is answering wait here and go one at a time.
+  // Kept in this tab, so leaving the page doesn't lose them. ──
+  let waiting = [];
+  try { waiting = JSON.parse(sessionStorage.getItem('cc-waiting')) || []; } catch (_) { /* storage blocked */ }
+  const mineWaiting = () => waiting.filter(w => w.conv === convId);
+  function drawQueue() {
+    try { sessionStorage.setItem('cc-waiting', JSON.stringify(waiting)); } catch (_) { /* storage blocked */ }
+    const list = mineWaiting(); $('queue').hidden = !list.length;
+    $('queue').replaceChildren(...list.map((w, i) => {
+      const li = el('li'), edit = el('button', 'edit', w.text || (w.photos.length > 1 ? 'Photos' : 'Photo')), x = el('button', 'act'), drop = () => { waiting.splice(waiting.indexOf(w), 1); drawQueue(); };
+      edit.setAttribute('aria-label', 'Edit: ' + edit.textContent); x.innerHTML = ICON.x; x.setAttribute('aria-label', "Don't send: " + edit.textContent);
+      edit.onclick = () => {
+        if (pics.length + w.photos.length > 4) return trayMsg('Four photos is the most in one message.');
+        drop(); pics.unshift(...w.photos.map(id => ({id, src: photoUrl(id)}))); drawTray(); input.value = [w.text, input.value].filter(Boolean).join('\n'); fit(); input.focus();
+      };
+      x.onclick = drop; li.append(el('span', '', i ? 'Then' : 'Next'), edit); if (w.text && w.photos.length) li.append(el('span', '', '📷')); li.append(x); return li;
+    }));
+    setButton();
+  }
+  function sendNext() {
+    const w = !running && mineWaiting()[0]; if (!w) return;
+    waiting.splice(waiting.indexOf(w), 1); drawQueue(); send(w.text, {photos: w.photos.map(id => ({id, src: photoUrl(id)})), queued: true});
+  }
+
+  async function send(text, {photos, queued: waited, retry} = {}) {
     text = text.trim();
-    if (running || pics.some(p => p.up)) return;
-    const photos = retry || pics.splice(0); if (!retry) drawTray();
+    if (running || !photos && pics.some(p => p.up)) return;
+    if (!photos) { photos = pics.splice(0); drawTray(); }
     if (!text && !photos.length) return;
     const first = !convId;
     ensureId(); if (first || $('title').textContent === 'Coach') $('title').textContent = text || 'Photo';
+    if (waited) follow = atEnd();  // still reading a long answer: don't pull them away
     if (!retry) addYou(text, photos);
     addNext(); const r = addReply(), body = r.children[1], step = el('div', 'step'), label = el('span', '', 'Thinking');
-    step.append(el('i'), label); r.append(step); toEnd(true);
+    step.append(el('i'), label); r.append(step); toEnd(!waited);
     const ctl = running = new AbortController(); setButton();
-    let md = '', next = [], queued = false, finished = false;
+    let md = '', next = [], queued = false, finished = false, move = false;
     const paint = () => { queued = false; if (!finished) { render(body, md, true); toEnd(); } };
     try {
       const res = await fetch('/chat/stream', {method: 'POST', signal: ctl.signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message: text, session_id: convId, photos: photos.map(p => p.id)})});
@@ -344,21 +376,22 @@
         }
       }
       if (!finished) throw new Error();
-      render(body, md); if (md) addCopy(r, md); addNext(r, next);
+      render(body, md); if (md) addCopy(r, md); addNext(r, next); move = true;
     } catch (err) {
       finished = true;
       if (!ctl.signal.aborted) console.error('Coach reply failed', err);
       if (ctl.signal.aborted) {
         if (md) { render(body, md); addCopy(r, md); }
-        r.append(el('div', 'oops', 'Stopped.'));
+        r.append(el('div', 'oops', 'Stopped.')); move = true;
       } else {
         const row = el('div', 'oops', "That didn't go through."), again = el('button', '', 'Try again');
-        again.onclick = () => { if (running) return; r.remove(); send(text, photos); };
+        again.onclick = () => { if (running) return; r.remove(); send(text, {photos, retry: true}); };
         row.append(again); r.replaceChildren(row);
       }
     } finally {
-      step.remove(); (r.offers || []).forEach(([b, c]) => drawOffer(b, c, true)); if (running === ctl) running = null; setButton(); toEnd();
+      step.remove(); (r.offers || []).forEach(([b, c]) => drawOffer(b, c, true)); const here = running === ctl; if (here) running = null; setButton(); toEnd();
       if (desk) input.focus();
+      if (here && move) sendNext();  // after a failure they wait, so nothing goes out of order
     }
   }
 
@@ -394,11 +427,19 @@
 
   // ── Composer ──
   function setButton() {
-    const b = $('send'); b.innerHTML = running ? ICON.stop : ICON.send;
-    b.setAttribute('aria-label', running ? 'Stop' : 'Send'); b.disabled = !running && (pics.some(p => p.up) || !input.value.trim() && !pics.length);
+    const draft = input.value.trim() || pics.length, held = !running && mineWaiting().length;
+    $('stop').hidden = !running; $('send').hidden = !!running && !draft;
+    $('send').setAttribute('aria-label', running ? 'Send next' : 'Send'); $('send').disabled = pics.some(p => p.up) || !draft && !held;
+    input.placeholder = running ? 'Add another message' : 'Ask your coach';
   }
   const fit = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; setButton(); };
-  function submit() { const t = input.value; if (!t.trim() && !pics.length || running || pics.some(p => p.up)) return; input.value = ''; send(t); fit(); }
+  function submit() {
+    const t = input.value.trim(), draft = t || pics.length;
+    if (pics.some(p => p.up)) return;
+    if (draft && (running || mineWaiting().length)) { waiting.push({conv: convId, text: t, photos: pics.splice(0).map(p => p.id)}); input.value = ''; drawTray(); drawQueue(); fit(); $('queue').scrollTop = 1e6; }
+    else if (draft) { input.value = ''; send(t); fit(); return; }
+    sendNext();
+  }
   input.addEventListener('input', fit);
   // Hide the tab bar while typing. It comes back a moment after the box loses focus:
   // straight away would shift the page under the finger and the tap would miss.
@@ -407,8 +448,9 @@
   input.addEventListener('blur', () => { navTimer = setTimeout(() => document.body.classList.remove('typing'), 250); });
   // On a phone the return key makes a new line, as in other messaging apps.
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && desk) { e.preventDefault(); submit(); } });
-  $('send').addEventListener('pointerdown', e => e.preventDefault());  // keeps the keyboard up, so the button doesn't move mid-tap
-  $('send').onclick = () => running ? running.abort() : submit();
+  for (const b of [$('send'), $('stop')]) b.addEventListener('pointerdown', e => e.preventDefault());  // keeps the keyboard up, so the button doesn't move mid-tap
+  $('send').innerHTML = ICON.send; $('stop').innerHTML = ICON.stop;
+  $('send').onclick = submit; $('stop').onclick = () => running?.abort();
 
   // ── Start screen: suggestions fit the page they came from and the day they're having ──
   const ASKS = {
@@ -470,13 +512,13 @@
     }
   }
   async function load(id, title) {
-    running?.abort(); const mine = ++ticket;
-    convId = id; history.replaceState(null, '', '/chat?c=' + encodeURIComponent(id)); view(true);
+    leave(); const mine = ++ticket;
+    convId = id; drawQueue(); history.replaceState(null, '', '/chat?c=' + encodeURIComponent(id)); view(true);
     messages.replaceChildren(el('div', 'step', 'Loading…')); $('title').textContent = title || 'Coach';
     try {
       const res = await fetch('/sessions/' + encodeURIComponent(id));
       if (mine !== ticket) return;
-      if (res.status === 404) { fresh(); return; }
+      if (res.status === 404) { if (mineWaiting().length) messages.replaceChildren(); else fresh(); return; }
       if (!res.ok) throw 0;
       const d = await res.json(); if (mine !== ticket) return;
       messages.replaceChildren(); $('title').textContent = d.title;
@@ -487,7 +529,9 @@
       const row = el('div', 'oops', "Couldn't load this conversation."), again = el('button', '', 'Try again'); again.onclick = () => load(id, title); row.append(again); messages.replaceChildren(row);
     }
   }
-  function fresh() { running?.abort(); ticket++; convId = null; pics.splice(0); drawTray(); trayMsg(''); history.replaceState(null, '', '/chat'); view(false); if (desk) input.focus(); }
+  // Stops the answer without sending what's queued behind it: that waits in its own conversation.
+  function leave() { const was = running; running = null; was?.abort(); }
+  function fresh() { leave(); ticket++; convId = null; drawQueue(); pics.splice(0); drawTray(); trayMsg(''); history.replaceState(null, '', '/chat'); view(false); if (desk) input.focus(); }
 
   $('new').onclick = fresh;
   $('show-past').onclick = () => { $('past').showModal(); drawPast(); };

@@ -97,6 +97,7 @@
     <section class="card" data-sec="coach" hidden>
       <label class="field">What you're working towards<textarea name="goals" rows="6">{{ profile.goals }}</textarea></label>
       <label class="field">Your kit<textarea name="equipment" rows="4">{{ profile.equipment }}</textarea><small>So it only suggests sessions you can do</small></label>
+      <label class="field">Calendar for new events<select name="calendar_id" id="calendar"><option value="">Main calendar</option>{% if (profile.calendar or {}).get('id') %}<option value="{{ profile.calendar.id }}" selected>{{ profile.calendar.name }}</option>{% endif %}</select><small id="calendar-note">For one-offs, just tell your coach which calendar to use</small></label>
     </section>
 
     <div class="savebar" id="savebar" hidden><span id="save-msg" role="status">Unsaved changes</span><button class="btn" id="save">Save</button></div>
@@ -115,11 +116,19 @@
   const TITLES = {'': 'Settings', goals: 'Goals', reminders: 'Reminders', you: 'About you', coach: 'Coach', garmin: 'Garmin'};
   const form = $('form'), val = n => form.elements[n].value, on = n => form.elements[n].checked;
   let memoryLoaded = false;
+  async function loadCalendars() {
+    const pick = $('calendar'), now = pick.value;
+    try {
+      const res = await fetch('/api/calendars'), d = await res.json(); if (!res.ok) throw new Error(d.detail);
+      const gone = now && !d.some(c => c.id === now) ? [{id: now, name: pick.selectedOptions[0].textContent + ' (no longer available)'}] : [], chosen = pick.value;
+      pick.replaceChildren(...[...d, ...gone].map(c => new Option(c.name, c.id))); pick.value = chosen;
+    } catch (e) { $('calendar-note').textContent = e.message || "Couldn't load your calendars."; }
+  }
   function show() {
     const sec = location.hash.slice(1) in TITLES ? location.hash.slice(1) : '';
     document.querySelectorAll('[data-sec]').forEach(e => { e.hidden = e.dataset.sec !== sec; });
     $('title').textContent = TITLES[sec]; $('back').hidden = !sec; summaries(); scrollTo(0, 0);
-    if (sec === 'coach' && !memoryLoaded) { memoryLoaded = true; loadMemory(''); }
+    if (sec === 'coach' && !memoryLoaded) { memoryLoaded = true; loadMemory(''); loadCalendars(); }
   }
   function summaries() {
     const count = s => [...form.querySelectorAll(`[data-sec="${s}"] .sw:checked`)].length;

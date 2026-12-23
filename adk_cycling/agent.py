@@ -753,71 +753,56 @@ def _auto_save_insights(
 def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -> Runner:
     # --- Google Calendar tools (closures capturing user_email) ---
 
-    def list_calendar_events(days_ahead: int = 14) -> str:
-        """List upcoming Google Calendar events.
+    async def list_calendar_events(days_ahead: int = 14) -> str:
+        """List upcoming events on every Google calendar the user can add to, shared ones
+        included, and the names of those calendars.
 
         Args:
             days_ahead: Number of days ahead to look (default 14).
 
         Returns:
-            Formatted list of events with date, time, title, and description.
+            Formatted list of events with date, time, title, calendar and description.
             Returns a message if calendar is not connected.
         """
         import calendar_store
-        creds = calendar_store.load_tokens(user_email)
-        if creds is None:
-            return _NOT_CONNECTED
         try:
-            import datetime
-            from googleapiclient.discovery import build
-            service = build("calendar", "v3", credentials=creds)
-            now = datetime.datetime.utcnow()
-            time_min = now.isoformat() + "Z"
-            time_max = (now + datetime.timedelta(days=days_ahead)).isoformat() + "Z"
-            result = service.events().list(
-                calendarId="primary",
-                timeMin=time_min,
-                timeMax=time_max,
-                singleEvents=True,
-                orderBy="startTime",
-                maxResults=50,
-            ).execute()
-            events = result.get("items", [])
-            if not events:
-                return f"No events found in the next {days_ahead} days."
-            lines = []
+            events, unread = await asyncio.to_thread(calendar_store.upcoming, user_email, days_ahead)
+            usual = calendar_store.default_calendar()
+            names = [c["name"] + (" (usual)" if c["id"] == usual["id"] else "") for c in calendar_store.calendars(user_email) if c["writable"]]
+            lines = ["Calendars they can add to: " + ", ".join(names)]
+            if unread:
+                lines.append("Couldn't be read just now, so clashes there are unknown: " + ", ".join(unread))
             for ev in events:
                 start = ev["start"].get("dateTime", ev["start"].get("date", ""))
-                title = ev.get("summary", "(no title)")
-                desc = ev.get("description", "")
-                event_id = ev.get("id", "")
-                line = f"[{start}] {title} (id: {event_id})"
-                if desc:
-                    line += f"\n  {desc}"
-                lines.append(line)
+                lines.append(f"[{start}] {ev.get('summary', '(no title)')} (calendar: {ev['calendar']}, id: {ev.get('id', '')})")
+                if ev.get("description"):
+                    lines.append(f"  {ev['description'][:300]}")
+            if not events:
+                lines.append(f"No events found in the next {days_ahead} days.")
             return "\n".join(lines)
+        except calendar_store.NotConnected:
+            return _NOT_CONNECTED
         except Exception as exc:
             LOGGER.error("list_calendar_events error: %s", exc)
             return f"Error fetching calendar events: {exc}"
 
-    def delete_calendar_event(event_id: str) -> str:
+    async def delete_calendar_event(event_id: str, calendar: str = "") -> str:
         """Delete a Google Calendar event by ID.
 
         Args:
             event_id: ID from list_calendar_events.
+            calendar: The event's calendar, as list_calendar_events names it.
 
         Returns:
             Confirmation or error message.
         """
         import calendar_store
-        creds = calendar_store.load_tokens(user_email)
-        if creds is None:
-            return _NOT_CONNECTED
         try:
-            from googleapiclient.discovery import build
-            service = build("calendar", "v3", credentials=creds)
-            service.events().delete(calendarId="primary", eventId=event_id).execute()
+            cal = await asyncio.to_thread(calendar_store.find_calendar, user_email, calendar or "main")
+            await asyncio.to_thread(calendar_store.call, user_email, "DELETE", calendar_store.events_path(cal["id"], event_id))
             return f"Event {event_id} deleted successfully."
+        except calendar_store.NotConnected:
+            return _NOT_CONNECTED
         except Exception as exc:
             LOGGER.error("delete_calendar_event error: %s", exc)
             return f"Error deleting calendar event: {exc}"
@@ -914,6 +899,7 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         FunctionTool(func=get_training_load),
         FunctionTool(func=get_weekly_summary),
         FunctionTool(func=get_body_composition_trend),
+        FunctionTool(func=coach_tools.calendar_offer(user_email)),
         FunctionTool(func=list_calendar_events),
         FunctionTool(func=delete_calendar_event),
         FunctionTool(func=get_coaching_log),
