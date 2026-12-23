@@ -1093,10 +1093,106 @@ async def api_calories(request: Request, days: int = 35):
     return JSONResponse(data)
 
 
+def _food_day(value) -> str:
+    import season_data
+    from datetime import date, timedelta
+    today = season_data.today_local()
+    try:
+        d = date.fromisoformat(str(value))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Pick a day.")
+    if not today - timedelta(days=90) <= d <= today:
+        raise HTTPException(status_code=400, detail="You can log the last 90 days.")
+    return d.isoformat()
+
+
+@app.get("/api/food")
+async def api_food(request: Request, day: str):
+    """That day's meals, and the ones worth offering again."""
+    session, day = _require_session(request), _food_day(day)
+    import asyncio
+    import food_log
+    import season_data
+    try:
+        meals, past = await asyncio.gather(asyncio.to_thread(food_log.meals, session["email"], day),
+                                           asyncio.to_thread(food_log.recent, session["email"], season_data.today_local()))
+        both = await asyncio.to_thread(food_log.both, session["email"], season_data.today_local())
+    except Exception as exc:
+        LOGGER.exception("Meals read error: %s", exc)
+        raise HTTPException(status_code=500, detail="Couldn't load your meals. Try again.")
+    return JSONResponse({"meals": meals, "usuals": food_log.usuals(past, season_data.now_local()), "both": both})
+
+
+@app.post("/api/food/estimate")
+async def api_food_estimate(request: Request, words: str = Form(""), draft: str = Form(""), photos: list[UploadFile] = File(default=[])):
+    """Work out a meal from photos and words. Nothing is saved, photos included."""
+    session = _require_session(request)
+    import asyncio
+    import json
+    import chat_photos
+    import food_ai
+    import food_log
+    import season_data
+    import skin_image
+    words, draft = words.strip()[:600], draft[:8000]
+    if not words and not photos:
+        raise HTTPException(status_code=400, detail="Add a photo or say what you ate.")
+    pics = []
+    for p in photos[:food_ai.MAX_PHOTOS]:
+        raw = await p.read(chat_photos.MAX_BYTES + 1)
+        if len(raw) > chat_photos.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="That photo is too big. 15 MB is the most.")
+        try:
+            pics.append((await asyncio.to_thread(skin_image.process_upload, raw))[0])
+        except ValueError:
+            raise HTTPException(status_code=400, detail="That doesn't look like a photo.")
+    try:
+        before = json.loads(draft) if draft else None
+    except ValueError:
+        before = None
+    try:
+        past = await asyncio.to_thread(food_log.recent, session["email"], season_data.today_local())
+        found = await asyncio.to_thread(food_ai.estimate, words, pics, food_log.usuals(past, season_data.now_local(), 15), before)
+    except Exception as exc:
+        LOGGER.exception("Food estimate error: %s", exc)
+        raise HTTPException(status_code=502, detail="Couldn't work that out just now. Try again, or enter the numbers yourself.")
+    return JSONResponse(found)
+
+
+@app.post("/api/food/meal")
+async def api_food_meal(request: Request):
+    """Add a meal to a day, change one (same id), remove one ({"remove": id}), or say
+    whether MyFitnessPal's total that day is other food ({"mfp": true}) or the same."""
+    session = _require_session(request)
+    import asyncio
+    import food_log
+    import season_data
+    body = await request.json()
+    day = _food_day(body.get("day"))
+    try:
+        if body.get("remove"):
+            now = await asyncio.to_thread(food_log.remove, session["email"], day, str(body["remove"]))
+        elif "mfp" in body:
+            now = await asyncio.to_thread(food_log.settle_mfp, session["email"], day, bool(body["mfp"]))
+        else:
+            now = await asyncio.to_thread(food_log.save, session["email"], day, body.get("meal") or {})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        LOGGER.exception("Meal save error: %s", exc)
+        raise HTTPException(status_code=500, detail="Couldn't save that. Try again.")
+    try:
+        both = await asyncio.to_thread(food_log.both, session["email"], season_data.today_local())
+    except Exception as exc:  # it's saved, so don't report a failure
+        LOGGER.warning("MyFitnessPal check skipped: %s", exc)
+        both = []
+    return JSONResponse({"meals": now, **food_log.totals(now), "both": both})
+
+
 @app.post("/api/calories/entry")
 async def api_calories_entry(request: Request):
     """Upsert a calorie entry for a given date (one row per day)."""
-    _require_session(request)
+    session = _require_session(request)
 
     body = await request.json()
     date_str = body.get("date", "")
@@ -1117,6 +1213,15 @@ async def api_calories_entry(request: Request):
     import asyncio
     import season_data
     values = {"calories_eaten": int(calories_eaten), "sugar_g": sugar_g, "protein_g": protein_g, "notes": notes}
+    try:
+        import food_log
+        if await asyncio.to_thread(food_log.set_total, session["email"], date_str, int(calories_eaten), protein_g):
+            return JSONResponse({"ok": True, "date": date_str, "calories_eaten": calories_eaten})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        LOGGER.exception("Food total error: %s", exc)
+        return JSONResponse({"error": "Couldn't save that. Try again."}, status_code=500)
     try:
         await asyncio.to_thread(season_data.save_food, date_str, {k: v for k, v in values.items() if k in body}, bool(body.get("add")))
     except Exception as exc:

@@ -9,8 +9,23 @@
   .left { font-size: 2.1rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; } .left small { font: 500 1rem 'Inter', sans-serif; letter-spacing: 0; color: var(--text-muted); margin-left: 0.3rem; }
   .meter { margin-top: 0.9rem; font-size: 0.86rem; } .meter > div:first-child { display: flex; justify-content: space-between; } .meter .bar { height: 8px; border-radius: 4px; }
   .fold summary { cursor: pointer; color: var(--accent); font-size: 0.86rem; padding: 0.6rem 0 0; list-style: none; } .fold summary::-webkit-details-marker { display: none; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface-2); border-radius: 10px; padding: 3px; margin-bottom: 0.9rem; }
-  .seg button { min-height: 38px; border: 0; border-radius: 8px; background: none; color: var(--text-muted); font: 500 0.86rem 'Inter', sans-serif; cursor: pointer; } .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
+  .say { position: relative; } .say textarea { display: block; width: 100%; min-height: 92px; resize: none; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem 0.9rem 3.2rem; font: 1rem/1.45 'Inter', sans-serif; }
+  .say textarea:focus-visible, .ask button:focus-visible, .chips button:focus-visible, .meal button:focus-visible, .cam:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .say .tools { position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.5rem; display: flex; justify-content: space-between; align-items: center; }
+  .cam { display: flex; align-items: center; gap: 0.45rem; min-height: 42px; padding: 0 0.8rem; background: none; border: 0; border-radius: 10px; color: var(--accent); font: 600 0.9rem 'Inter', sans-serif; cursor: pointer; } .cam svg { width: 22px; height: 22px; } .say .btn { min-height: 42px; }
+  .thumbs { display: flex; gap: 0.5rem; margin-bottom: 0.6rem; } .thumbs button { position: relative; width: 68px; height: 68px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; cursor: pointer; } .thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; } .thumbs button::after { content: '×'; position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: rgba(0,0,0,0.65); color: #fff; font: 600 1rem/22px 'Inter', sans-serif; }
+  #day, #log { scroll-margin-top: 68px; }
+  .chips { display: flex; gap: 0.45rem; overflow-x: auto; margin: 0 -1.2rem 0.8rem; padding: 2px 1.2rem; scrollbar-width: none; } .chips button { flex: none; min-height: 44px; max-width: 15rem; padding: 0 0.9rem; border-radius: 22px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: 0.86rem 'Inter', sans-serif; display: inline-flex; align-items: center; white-space: nowrap; cursor: pointer; } .chips em { font-style: normal; overflow: hidden; text-overflow: ellipsis; } .chips span { flex: none; color: var(--text-muted); margin-left: 0.35rem; }
+  .item { display: grid; grid-template-columns: 1fr 4.6rem 4.1rem 36px; gap: 0.45rem; align-items: center; padding: 0.55rem 0; border-top: 1px solid var(--border); font-size: 0.92rem; } .item.head { border: 0; padding: 0.4rem 0 0; font-size: 0.76rem; color: var(--text-muted); } .item small { display: block; color: var(--text-muted); font-size: 0.8rem; margin-top: 0.1rem; }
+  .item input { width: 100%; min-height: 40px; text-align: right; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0 0.5rem; font: 0.95rem 'JetBrains Mono', monospace; appearance: textfield; } .item input::-webkit-inner-spin-button { appearance: none; }
+  .x { width: 36px; height: 44px; border: 0; background: none; color: var(--text-muted); font-size: 1.25rem; cursor: pointer; border-radius: 8px; }
+  .ask { background: var(--surface-2); border-radius: 12px; padding: 0.8rem 0.9rem; margin: 0.7rem 0; font-size: 0.92rem; } .ask div { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.6rem; } .ask button, .size button { min-height: 42px; padding: 0 0.9rem; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 500 0.88rem 'Inter', sans-serif; cursor: pointer; }
+  .ask.warn { border-left: 4px solid var(--amber); margin-top: 1rem; line-height: 1.5; }
+  .size { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.8rem; font-size: 0.86rem; color: var(--text-muted); } .size span { flex: 1; } .size button { background: var(--surface-2); min-width: 44px; padding: 0 0.5rem; } .size button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  .sum { font-size: 1.6rem; font-weight: 700; margin-top: 0.9rem; } .sum small { font: 400 0.86rem 'Inter', sans-serif; color: var(--text-muted); margin-left: 0.4rem; }
+  .fixit { display: flex; gap: 0.5rem; margin-top: 0.8rem; } .fixit input { flex: 1; min-width: 0; min-height: 44px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 0 0.8rem; font: 1rem 'Inter', sans-serif; }
+  .meals { margin-top: 1rem; } .meal { display: flex; align-items: center; border-top: 1px solid var(--border); } .meal .open { flex: 1; min-width: 0; display: flex; justify-content: space-between; align-items: baseline; gap: 0.8rem; background: none; border: 0; color: var(--text); font: 0.93rem 'Inter', sans-serif; text-align: left; padding: 0.75rem 0; cursor: pointer; } .meal .open:disabled { cursor: default; } .meal .open .num { flex: none; text-align: right; white-space: nowrap; } .meal small { display: block; color: var(--text-muted); font-size: 0.8rem; margin-top: 0.15rem; }
+  .busy { display: flex; align-items: center; gap: 0.7rem; padding: 1.6rem 0; color: var(--text-muted); } .busy i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: turn 0.8s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
   .nums { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 0.6rem; } .nums .field { margin: 0; } .nums input { font: 600 1.15rem 'JetBrains Mono', monospace; }
   .nums input::-webkit-inner-spin-button { appearance: none; } .nums input { appearance: textfield; }
   .go { display: flex; align-items: center; gap: 0.9rem; margin-top: 0.9rem; } .go .btn { min-height: 46px; min-width: 120px; } .go .sub { flex: 1; }
@@ -24,9 +39,11 @@
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const shift = (s, n) => { const d = new Date(s + 'T12:00'); d.setDate(d.getDate() + n); return iso(d); };
   const n0 = v => Math.round(v).toLocaleString(), TODAY = iso(new Date()), OLDEST = shift(TODAY, -90);
-  let log = {}, fuel = null, sel = TODAY, adding = false, charts = {}, note = '';
+  let log = {}, fuel = null, sel = TODAY, charts = {}, note = '', wrong = false;
+  let meals = {}, both = [], usuals = [], shots = [], words = '', draft = null, busy = '', asked = 0;  // draft: a meal being checked before it's saved
   const blank = {burned: null, eaten: null, sugar: null, protein: null}, at = d => log[d] || blank;
   const name = d => d === TODAY ? 'Today' : d === shift(TODAY, -1) ? 'Yesterday' : day(d, {weekday: 'long', day: 'numeric', month: 'short'});
+  const say = (t, bad) => { note = t; wrong = !!bad; const m = $('msg'); if (m) { m.textContent = t; m.style.color = bad ? 'var(--watts)' : ''; } };
   const meter = (label, have, goal, unit) => `<div class="meter"><div><span>${label}</span><span class="num">${n0(have || 0)} / ${n0(goal)}${unit}</span></div><div class="bar"><i style="width:${Math.min(100, 100 * (have || 0) / goal)}%"></i></div></div>`;
 
   function dayHtml() {
@@ -37,26 +54,119 @@
       top = `<div class="left num">${n0(Math.abs(left))}<small>${r.eaten == null ? 'kcal to eat today' : left >= 0 ? 'kcal left' : 'kcal over'}</small></div>
         ${left < 0 ? '<p class="sub">One day over evens out across the week.</p>' : ''}
         ${meter('Calories', r.eaten, fuel.kcal, '')}${meter('Protein', r.protein, fuel.protein_g, ' g')}
-        <details class="fold"><summary>Why ${n0(fuel.kcal)}?</summary><p class="sub" style="margin-top:0.4rem">${esc(fuel.label)}. ${esc(fuel.why)} That's ${n0(fuel.everyday_kcal)} for a normal day${fuel.session_kcal ? `, plus ${n0(fuel.session_kcal)} for training` : ''}${fuel.deficit_kcal ? `, minus ${n0(fuel.deficit_kcal)} to lose weight steadily` : ''}. Aim for about ${fuel.carbs_g} g of carbs.</p></details>`;
+        <details class="fold"><summary>Why ${n0(fuel.kcal)}?</summary><p class="sub" style="margin-top:0.4rem">${esc(fuel.label)}. ${esc(fuel.why)} That's ${n0(fuel.everyday_kcal)} for a normal day${fuel.session_kcal ? `, plus ${n0(fuel.session_kcal)} for training` : ''}${fuel.deficit_kcal ? `, minus ${n0(fuel.deficit_kcal)} to lose weight steadily` : ''}.${fuel.drift_kcal ? ` That includes ${n0(Math.abs(fuel.drift_kcal))} ${fuel.drift_kcal > 0 ? 'less because your weight is coming off slower' : 'more because your weight is coming off faster'} than your log says it should.` : ''} Aim for about ${fuel.carbs_g} g of carbs.</p></details>`;
     } else if (r.eaten == null) top = `<p class="sub">${sel === TODAY ? 'Your target appears after five full days of watch data. You can still log below.' : `Nothing logged.${r.burned ? ` You burned ${n0(r.burned)} kcal.` : ''}`}</p>`;
     else {
       const gap = r.burned == null || r.part || sel === TODAY ? null : r.burned - r.eaten;
       top = `<div class="left num">${n0(r.eaten)}<small>kcal eaten</small></div><p class="sub">${r.part && sel !== TODAY ? 'This looks part logged, so it\'s left out of your averages. ' : ''}${gap == null ? '' : `You burned ${n0(r.burned)}, so that's ${n0(Math.abs(gap))} ${gap >= 0 ? 'under' : 'over'}. `}${r.protein != null ? `Protein ${n0(r.protein)} g. ` : ''}${r.sugar != null ? `Sugar ${n0(r.sugar)} g.` : ''}</p>`;
     }
-    return `<div class="daynav"><button id="prev" aria-label="Day before" ${sel <= OLDEST ? 'disabled' : ''}>‹</button><h2>${name(sel)}</h2><button id="next" aria-label="Day after" ${sel >= TODAY ? 'disabled' : ''}>›</button></div>${top}`;
+    return `<div class="daynav"><button id="prev" aria-label="Day before" ${sel <= OLDEST ? 'disabled' : ''}>‹</button><h2>${name(sel)}</h2><button id="next" aria-label="Day after" ${sel >= TODAY ? 'disabled' : ''}>›</button></div>${top}${mealsHtml()}`;
   }
 
+  function mealsHtml() {
+    const list = meals[sel] || [];
+    return bothHtml() + (!list.length ? '' : `<div class="meals">${list.map(m => { const fixed = m.how === 'mfp' || m.how === 'total';
+      return `<div class="meal"><button class="open" data-edit="${m.id}" ${fixed ? 'disabled' : ''}><span>${esc(m.title)}<small>${m.how === 'mfp' ? 'Food you haven\'t logged here' : fixed ? 'Remove this if you\'ve logged the same food again' : `${m.at.slice(11, 16)}${m.items.length > 1 ? ' · ' + esc(m.items.map(i => i.name).join(', ')) : ''}`}</small></span><span class="num">${n0(m.kcal)}<small>${n0(m.protein_g)} g</small></span></button><button class="x" data-remove="${m.id}" aria-label="Remove ${esc(m.title)}">×</button></div>`; }).join('')}</div>`);
+  }
+  // Logged in both places. MyFitnessPal's total stays out until they say it's different food.
+  function bothHtml() {
+    const b = both.find(x => x.day === sel), rest = both.filter(x => x.day !== sel);
+    const say = b && (b.counted ? `MyFitnessPal now has <b class="num">${n0(b.kcal)}</b> kcal ${sel === TODAY ? 'today' : 'for this day'}. You added it when it had ${n0(b.counted)}.` : `MyFitnessPal also has <b class="num">${n0(b.kcal)}</b> kcal ${sel === TODAY ? 'today' : 'for this day'}. It isn't counted, so nothing is in there twice.`);
+    return `${b ? `<div class="ask warn" role="status">${say}<div><button data-mfp="">${b.counted ? 'Leave it' : 'Same food'}</button><button data-mfp="1">${b.counted ? `Use ${n0(b.kcal)}` : 'Different, add it'}</button></div></div>` : ''}
+      ${rest.length ? `<div class="gaps"><span>Also logged in MyFitnessPal:</span>${rest.map(x => `<button class="btn-quiet" data-day="${x.day}">${x.day === TODAY ? 'Today' : x.day === shift(TODAY, -1) ? 'Yesterday' : day(x.day)}</button>`).join('')}</div>` : ''}`;
+  }
+
+  const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg>';
+  const when = () => sel === TODAY ? 'today' : name(sel) === 'Yesterday' ? 'yesterday' : name(sel);
   function logHtml() {
-    const r = at(sel), has = r.eaten != null, add = adding && has && !r.mfp, v = x => add || x == null ? '' : x;
+    const line = `<span class="sub" id="msg" role="status" ${wrong ? 'style="color:var(--watts)"' : ''}>${esc(note)}</span>`;
+    if (busy) return `<div class="busy" role="status"><i></i>${esc(busy)}</div>`;
+    if (draft) return draftHtml(line);
+    const r = at(sel), by = (meals[sel] || []).length, v = x => by || x == null ? '' : x;
     const gaps = [1, 2, 3, 4, 5, 6].map(i => shift(TODAY, -i)).filter(d => at(d).eaten == null && d !== sel);
-    return `${has && !r.mfp ? `<div class="seg" role="group" aria-label="How to log"><button data-add="" aria-pressed="${!add}">Day's total</button><button data-add="1" aria-pressed="${add}">Add a meal</button></div>` : `<h2>${has ? 'Change' : 'Log'} ${sel === TODAY ? 'today' : name(sel).toLowerCase() === 'yesterday' ? 'yesterday' : name(sel)}</h2>`}
-      ${r.mfp ? '<p class="sub" style="margin-bottom:0.8rem">This came from MyFitnessPal through Garmin and updates by itself. Only save here if it\'s wrong, as that replaces it.</p>' : ''}
+    return `<h2>Add food${sel === TODAY ? '' : ` to ${esc(when())}`}</h2>
+      ${usuals.length ? `<div class="chips" role="group" aria-label="Have it again">${usuals.map((u, i) => `<button data-usual="${i}"><em>${esc(u.title)}</em><span class="num">${n0(u.kcal)}</span></button>`).join('')}</div>` : ''}
+      ${shots.length ? `<div class="thumbs">${shots.map((p, i) => `<button data-shot="${i}" aria-label="Remove photo ${i + 1}"><img src="${p.src}" alt=""></button>`).join('')}</div>` : ''}
+      <div class="say"><textarea id="words" maxlength="600" aria-label="What you ate" placeholder="${shots.length ? 'Anything the photo doesn\'t show? Cooked in butter, ate half…' : 'Two eggs on toast and a flat white. Or take a photo.'}">${esc(words)}</textarea>
+        <div class="tools"><button class="cam" id="cam">${CAM}Photo</button><button class="btn" id="work">Work it out</button></div></div>
+      <input type="file" id="file" accept="image/*" multiple hidden>
+      <p style="margin-top:0.6rem">${line}</p>
+      <details class="fold" id="numbers"><summary>Enter the numbers yourself</summary>
+      ${r.mfp ? '<p class="sub" style="margin:0.4rem 0 0.8rem">This day came from MyFitnessPal and updates by itself. Anything you log here takes over, so the two are never added together.</p>' : `<p class="sub" style="margin:0.4rem 0 0.8rem">${by ? 'Adds one more line to the day.' : 'The total for the whole day.'}</p>`}
       <form id="f" novalidate><div class="nums">
-        <label class="field">Calories<input name="kcal" type="number" inputmode="numeric" min="0" max="15000" value="${v(r.eaten)}"></label>
-        <label class="field">Protein (g)<input name="protein" type="number" inputmode="decimal" min="0" max="1000" step="any" value="${v(r.protein)}"></label>
-        <label class="field">Sugar (g)<input name="sugar" type="number" inputmode="decimal" min="0" max="2000" step="any" value="${v(r.sugar)}"></label></div>
-        <div class="go"><button class="btn" id="save">${add ? 'Add' : 'Save'}</button><span class="sub" id="msg" role="status">${esc(note) || (add ? `Adds to ${n0(r.eaten)} so far` : '')}</span></div></form>
+        <label class="field">Calories<input name="kcal" type="number" inputmode="numeric" min="0" max="${by ? 6000 : 15000}" value="${v(r.eaten)}"></label>
+        <label class="field">Protein (g)<input name="protein" type="number" inputmode="decimal" min="0" max="${by ? 400 : 1000}" step="any" value="${v(r.protein)}"></label>
+        ${by ? '' : `<label class="field">Sugar (g)<input name="sugar" type="number" inputmode="decimal" min="0" max="2000" step="any" value="${v(r.sugar)}"></label>`}</div>
+        <div class="go"><button class="btn" id="save">${by ? 'Add' : 'Save'}</button></div></form></details>
       ${gaps.length ? `<div class="gaps"><span>Not logged:</span>${gaps.map(d => `<button class="btn-quiet" data-day="${d}">${d === shift(TODAY, -1) ? 'Yesterday' : day(d, {weekday: 'short'})}</button>`).join('')}</div>` : ''}`;
+  }
+
+  // ── Checking a meal before it's saved ──
+  const total = k => draft.items.reduce((t, i) => t + (+i[k] || 0), 0);
+  function sumHtml() {
+    const lo = total('low'), hi = total('high'), k = total('kcal');
+    return `${n0(k)} kcal<small>${n0(total('protein_g'))} g protein${hi - lo > Math.max(80, k * 0.15) ? `. Likely ${n0(Math.round(lo / 10) * 10)} to ${n0(Math.round(hi / 10) * 10)}` : ''}</small>`;
+  }
+  function draftHtml(line) {
+    const label = draft.id ? 'Save' : 'Add';
+    return `<h2>${esc(draft.title)}</h2><p class="sub">${draft.id ? 'Change anything that\'s wrong.' : draft.kind === 'label' ? 'From the label. Check the amount.' : 'An estimate. Change anything that\'s off.'}</p>
+      ${draft.question ? `<div class="ask">${esc(draft.question)}<div>${draft.options.map((o, i) => `<button data-answer="${i}">${esc(o.label)}</button>`).join('')}</div></div>` : ''}
+      <div class="item head"><span></span><span style="text-align:right">kcal</span><span style="text-align:right">Protein</span><span></span></div>
+      ${draft.items.map((i, n) => `<div class="item"><div>${esc(i.name)}<small>${esc(i.amount)}</small></div><input type="number" inputmode="numeric" min="0" max="6000" data-n="${n}" data-k="kcal" value="${i.kcal}" aria-label="${esc(i.name)} calories"><input type="number" inputmode="decimal" min="0" max="400" step="any" data-n="${n}" data-k="protein_g" value="${i.protein_g}" aria-label="${esc(i.name)} protein"><button class="x" data-drop="${n}" aria-label="Remove ${esc(i.name)}">×</button></div>`).join('')}
+      <div class="size" role="group" aria-label="How much you had"><span>How much of it?</span>${[[0.5, '½'], [1, '1'], [1.5, '1½'], [2, '2']].map(([x, t]) => `<button data-size="${x}" aria-pressed="${draft.size === x}">${t}</button>`).join('')}</div>
+      <div class="sum num" id="sum">${sumHtml()}</div>
+      <div class="fixit"><input id="fix" maxlength="300" placeholder="Something wrong? No butter, two slices…" aria-label="Correct it in words"><button class="btn-quiet" id="refix">Update</button></div>
+      <div class="go"><button class="btn" id="keep" ${draft.items.length ? '' : 'disabled'}>${label}${sel === TODAY ? '' : ` to ${esc(when())}`}</button><button class="btn-quiet" id="drop" style="min-height:46px">Cancel</button>${line}</div>`;
+  }
+  const scale = x => draft.items.forEach(i => { for (const k of ['kcal', 'low', 'high']) i[k] = Math.round((+i[k] || 0) * x); i.protein_g = Math.round((+i.protein_g || 0) * x * 10) / 10; });
+  const open_ = (m, id) => { draft = {kind: 'meal', question: '', options: [], how: 'typed', ...m, id, size: 1, items: m.items.map(i => ({...i, low: i.low ?? i.kcal, high: i.high ?? i.kcal}))}; };
+
+  async function shrink(file) {
+    const img = await createImageBitmap(file, {imageOrientation: 'from-image'}), k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error()), 'image/jpeg', 0.85));
+  }
+  async function addShots(files) {
+    note = '';
+    for (const f of files) {
+      if (shots.length >= 4) { say('Four photos is the most for one meal.', true); break; }
+      try { const blob = await shrink(f); shots.push({blob, src: URL.createObjectURL(blob)}); } catch (_) { say("That photo couldn't be read. Try another.", true); }
+    }
+    top_();
+  }
+  async function workOut(fix) {
+    if (!fix && !words.trim() && !shots.length) { say('Say what you ate, or add a photo.', true); $('words').focus(); return; }
+    const form = new FormData(), before = draft, mine = ++asked; form.append('words', fix || words);
+    shots.forEach(p => form.append('photos', p.blob, 'meal.jpg'));
+    if (fix) form.append('draft', JSON.stringify({title: draft.title, items: draft.items.map(({name, amount, kcal, protein_g}) => ({name, amount, kcal, protein_g}))}));
+    busy = fix ? 'Updating it…' : shots.length ? 'Looking at your plate…' : 'Working it out…'; note = ''; top_();
+    try {
+      const d = await api('/api/food/estimate', {method: 'POST', body: form});
+      if (mine !== asked) return;
+      if (!d.items.length) say(d.kind === 'menu' ? 'That looks like a menu. Your coach can help you choose: send it in the chat.' : "I couldn't find any food in that. Add a few words and try again.", true);
+      else open_({...d, title: d.title || before?.title, how: before?.how || (shots.length ? 'photo' : 'words')}, before?.id);
+    } catch (e) { if (mine !== asked) return; say(e.message, true); }
+    busy = ''; top_();
+  }
+  // One place that changes a day's meals, so the total, charts and list always agree.
+  async function saveMeals(body, when, said) {
+    const d = await post('/api/food/meal', {day: when, ...body}), r = log[when] = {...at(when)};
+    meals[when] = d.meals; r.mfp = false; r.sugar = null;
+    if (d.meals.length) { r.eaten = d.kcal; r.protein = d.protein_g; r.part = d.kcal < 1200; }
+    else await loadLog();
+    both = d.both; note = said; wrong = false;
+    return d;
+  }
+  async function act(body, when, said) {
+    try { await saveMeals(body, when, said); draw(); return true; } catch (e) { say(e.message, true); return false; }
+  }
+  async function keep() {
+    if (![...document.querySelectorAll('.item input')].every(i => i.checkValidity())) { say('Check those numbers and try again.', true); return; }
+    draft.key ||= draft.id || crypto.randomUUID();  // the same id on a second try, so it can't be added twice
+    const b = $('keep'); b.disabled = true; say('Saving…');
+    const m = {id: draft.key, title: draft.title, how: draft.how, items: draft.items}, was = draft, edited = !!draft.id;
+    try { await saveMeals({meal: m}, sel, edited ? 'Saved.' : 'Added.'); if (draft === was) { draft = null; words = ''; shots = []; } loadMeals(sel); draw(); $('day').scrollIntoView({block: 'start', behavior: 'smooth'}); }
+    catch (e) { b.disabled = false; say(e.message, true); }
   }
 
   // Today is left out of every comparison: the day isn't over, so "burned" is too low.
@@ -77,29 +187,53 @@
         return `<button class="dayrow" data-day="${d}"><span>${day(d, {weekday: 'short', day: 'numeric', month: 'short'})}</span><span class="num">${n0(r.eaten)}</span><span>${r.part && d !== TODAY ? 'part logged' : g == null ? '' : `${n0(Math.abs(g))} ${g >= 0 ? 'under' : 'over'}`}</span></button>`; }).join('')}</section>` : ''}`;
     wire(); plots();
   }
-  const pick = (d, focus) => { sel = d; adding = false; note = ''; top_(); if (focus) { $('day').scrollIntoView({block: 'start', behavior: 'smooth'}); $('f').kcal.focus({preventScroll: true}); } };
+  const pick = (d, focus) => { sel = d; draft = null; busy = ''; asked++; note = ''; top_(); if (!meals[d]) loadMeals(d); if (focus) $('day').scrollIntoView({block: 'start', behavior: 'smooth'}); };
   function top_() { $('day').innerHTML = dayHtml(); $('log').innerHTML = logHtml(); wire(); }
 
+  // An answer changes the item it's about, or adds a line if it's something new.
+  function change(o) {
+    let it = draft.items[o.item];
+    if (!it && o.kcal > 0) { draft.items.push({name: o.label, amount: '', kcal: o.kcal, protein_g: Math.max(0, o.protein_g), low: o.kcal, high: o.kcal}); return; }
+    if (it) it.amount = o.label; else it = draft.items.reduce((a, b) => b.kcal > a.kcal ? b : a);
+    for (const k of ['kcal', 'low', 'high']) it[k] = Math.max(0, it[k] + o.kcal);
+    it.protein_g = Math.max(0, it.protein_g + o.protein_g);
+  }
   function wire() {
     $('prev').onclick = () => pick(shift(sel, -1)); $('next').onclick = () => pick(shift(sel, 1));
     document.querySelectorAll('[data-day]').forEach(b => b.onclick = () => pick(b.dataset.day, true));
-    document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { adding = !!b.dataset.add; note = ''; top_(); $('f').kcal.focus(); });
-    $('f').onsubmit = save;
+    const on = (k, fn) => document.querySelectorAll(`[data-${k}]`).forEach(b => b.onclick = () => fn(b.dataset[k], b));
+    on('edit', id => { open_(meals[sel].find(m => m.id === id), id); note = ''; top_(); $('log').scrollIntoView({block: 'start', behavior: 'smooth'}); });
+    on('remove', async (id, b) => { b.disabled = true; if (!await act({remove: id}, sel, 'Removed.')) b.disabled = false; });
+    on('mfp', async (v, b) => { b.disabled = true; if (!await act({mfp: !!v}, sel, v ? 'Added MyFitnessPal\'s total.' : 'OK, only your meals here count.')) b.disabled = false; });
+    if (busy) return;
+    if (draft) {
+      on('answer', i => { const o = draft.options[i]; scale(o.scale); if (o.kcal || o.protein_g) change(o); draft.question = ''; top_(); });
+      on('drop', i => { draft.items.splice(i, 1); top_(); });
+      on('size', x => { scale(x / draft.size); draft.size = +x; top_(); });
+      document.querySelectorAll('.item input').forEach(i => i.oninput = () => { const it = draft.items[i.dataset.n]; it[i.dataset.k] = +i.value || 0; if (i.dataset.k === 'kcal') it.low = it.high = it.kcal; $('sum').innerHTML = sumHtml(); });
+      const fix = () => $('fix').value.trim() ? workOut($('fix').value.trim()) : $('fix').focus();
+      $('refix').onclick = fix; $('fix').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); fix(); } };
+      $('keep').onclick = keep; $('drop').onclick = () => { draft = null; note = ''; top_(); };
+      return;
+    }
+    on('usual', async (i, b) => { const u = usuals[i]; b.disabled = true; say('Saving…'); if (!await act({meal: {id: crypto.randomUUID(), title: u.title, items: u.items, how: 'usual'}}, sel, `Added ${u.title}.`)) b.disabled = false; });
+    on('shot', i => { shots.splice(i, 1); top_(); });
+    $('words').oninput = e => { words = e.target.value; };
+    $('cam').onclick = () => $('file').click(); $('file').onchange = e => addShots([...e.target.files]);
+    $('work').onclick = () => workOut(); $('f').onsubmit = save;
   }
 
   async function save(e) {
     e.preventDefault();
-    const f = $('f'), read = k => f[k].value.trim() === '' ? null : +f[k].value, kcal = read('kcal'), protein = read('protein'), sugar = read('sugar'), add = adding && at(sel).eaten != null && !at(sel).mfp, when = sel;
+    const f = $('f'), read = k => !f[k] || f[k].value.trim() === '' ? null : +f[k].value, kcal = read('kcal'), protein = read('protein'), sugar = read('sugar'), when = sel, by = (meals[sel] || []).length;
     const bad = kcal == null ? 'Enter the calories first.' : ![...f.querySelectorAll('input')].every(i => i.checkValidity()) || !Number.isInteger(kcal) ? 'Check those numbers and try again.' : '';
-    if (bad) { $('msg').textContent = bad; f.kcal.focus(); return; }
-    $('save').disabled = true; $('msg').textContent = 'Saving…';
+    if (bad) { say(bad, true); f.kcal.focus(); return; }
+    $('save').disabled = true; say('Saving…');
     try {
-      await post('/api/calories/entry', {date: when, calories_eaten: kcal, protein_g: protein, sugar_g: sugar, add});
-      const r = log[when] = {...at(when)}, sum = (a, b) => add ? (a == null && b == null ? null : (a || 0) + (b || 0)) : b;
-      r.mfp = r.part = false; r.eaten = sum(r.eaten, kcal); r.protein = sum(r.protein, protein); r.sugar = sum(r.sugar, sugar);
-      if (when === sel) { adding = false; note = 'Saved'; }
-      document.activeElement?.blur(); draw();
-    } catch (err) { if ($('msg')) { $('msg').textContent = err.message; $('save').disabled = false; } }
+      if (by) await saveMeals({meal: {id: crypto.randomUUID(), title: 'Something else', items: [{name: 'Something else', kcal, protein_g: protein || 0}], how: 'typed'}}, when, 'Added.');
+      else { await post('/api/calories/entry', {date: when, calories_eaten: kcal, protein_g: protein, sugar_g: sugar}); log[when] = {...at(when), mfp: false, part: false, eaten: kcal, protein, sugar}; note = 'Saved.'; }
+      wrong = false; document.activeElement?.blur(); draw();
+    } catch (err) { say(err.message, true); if ($('save')) $('save').disabled = false; }
   }
 
   function plots() {
@@ -117,11 +251,18 @@
   }
   window.reloadCharts = () => charts['c-week'] && plots();
 
-  // The target is a bonus: without it the log still works.
-  Promise.all([api('/api/calories?days=91'), api('/api/today').catch(() => null)]).then(([c, t]) => {
+  async function loadLog() {
+    const c = await api('/api/calories?days=91'); log = {};
     c.dates.forEach((d, i) => { log[d] = {burned: c.calories_burned[i], eaten: c.calories_eaten[i], sugar: c.sugar_g[i], protein: c.protein_g[i], mfp: c.from_garmin[i], part: c.part_logged[i]}; });
-    fuel = t?.fuel || null; draw();
-    if (new URLSearchParams(location.search).get('day') === 'yesterday') pick(shift(TODAY, -1), true);
-  }).catch(fail);
+  }
+  async function loadMeals(d) {
+    try {
+      const f = await api('/api/food?day=' + d); meals[d] = f.meals; usuals = f.usuals; both = f.both;
+      if (sel === d && $('day') && !draft && !busy && document.activeElement?.closest('#log') == null) top_();
+    } catch (e) { if (sel === d && $('msg')) say(e.message, true); }
+  }
+  // The target is a bonus: without it the log still works.
+  const start = new URLSearchParams(location.search).get('day') === 'yesterday' ? shift(TODAY, -1) : TODAY; sel = start;
+  Promise.all([loadLog(), api('/api/today').catch(() => null), loadMeals(start)]).then(([, t]) => { fuel = t?.fuel || null; draw(); }).catch(fail);
 </script>
 {% endblock %}

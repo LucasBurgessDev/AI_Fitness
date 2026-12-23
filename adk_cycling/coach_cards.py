@@ -233,7 +233,7 @@ def food_card(_: str) -> dict:
     left = f["kcal"] - kcal
     return _new("card", title=f["label"], sub=f["why"], big={"value": f"{abs(left):,.0f}", "unit": "kcal left" if left >= 0 else "kcal over"},
                 meters=[{"label": "Calories", "have": round(kcal), "need": f["kcal"], "unit": ""}, {"label": "Protein", "have": round(protein), "need": f["protein_g"], "unit": " g"}],
-                note="Calories so far are from MyFitnessPal, which doesn't pass on protein." if eaten.get("from_garmin") else None,
+                note="Calories so far are from MyFitnessPal, which doesn't pass on protein. Meals logged here have both." if eaten.get("from_garmin") else None,
                 link={"href": "/calories", "text": "Food"})
 
 

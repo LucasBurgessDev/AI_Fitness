@@ -20,6 +20,7 @@ import season_store
 LOGGER = logging.getLogger(__name__)
 PROJECT_ID = os.environ.get("PROJECT_ID", "health-data-482722")
 FULL_DAY_KCAL = 1200
+BY_MEAL = "[by meal]"  # in calorie_entries.notes: the total is a sum of meals so far, see food_log.py
 COMMUTE_MIN = 30  # ASSUMPTION: each way, about 10 km
 
 
@@ -80,7 +81,7 @@ def food_days() -> str:
     """One row per day of food, as SQL. What was typed in here wins; otherwise what
     MyFitnessPal passed to Garmin. `logged` is whether the day looks finished: a day
     that only has breakfast in it so far, or was filled in ahead, shouldn't count. So
-    today's import waits until the evening."""
+    today waits until the evening, unless a whole day's total was typed in."""
     now = now_local()
     finished = now.date() if now.hour >= 20 else now.date() - timedelta(days=1)
     g = f"{PROJECT_ID}.garmin"
@@ -88,7 +89,8 @@ def food_days() -> str:
         SELECT date, COALESCE(e.calories_eaten, f.calories) AS calories_eaten, e.sugar_g,
                COALESCE(e.protein_g, IF(e.calories_eaten IS NULL, f.protein_g, NULL)) AS protein_g, e.notes,
                e.calories_eaten IS NULL AND f.calories IS NOT NULL AS from_garmin,
-               e.calories_eaten IS NOT NULL OR (IFNULL(f.calories, 0) >= {FULL_DAY_KCAL} AND date <= '{finished}') AS logged
+               (e.calories_eaten IS NOT NULL AND IFNULL(e.notes, '') != '{BY_MEAL}')
+                 OR (COALESCE(e.calories_eaten, f.calories, 0) >= {FULL_DAY_KCAL} AND date <= '{finished}') AS logged
         FROM `{g}.calorie_entries` e FULL JOIN `{g}.garmin_food` f USING (date))"""
 
 
@@ -134,6 +136,16 @@ def _plan() -> dict:
     except Exception as exc:
         LOGGER.warning("Plan unavailable for season pages: %s", exc)
         return {}
+
+
+def _food_drift(today: date) -> int:
+    """See duathlon.food_drift. 0 if there isn't enough to go on."""
+    since = (today - timedelta(days=du.DRIFT_DAYS)).isoformat()
+    try:
+        return du.food_drift(load_stats(du.DRIFT_DAYS), _query(f"SELECT date, calories_eaten FROM {food_days()} WHERE date >= '{since}' AND logged"), today)
+    except Exception as exc:
+        LOGGER.warning("Food check against weight skipped: %s", exc)
+        return 0
 
 
 def _optional_rows(table: str, column: str) -> list[dict]:
@@ -260,7 +272,7 @@ def get_today() -> dict[str, Any]:
         "event": on or None,
         "forecast": [{"date": d, **{k: w[k] for k in ("state", "text", "icon", "low", "high")}} for d, w in sorted(outlook.items())],
         "commute_days": life["commute_days"],
-        "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight, on["label"] if on.get("kind") == "big_meal" else ""),
+        "fuel": du.fuel_target(kind, kg, stats, acts, fuel_sessions, phase, today, weight, on["label"] if on.get("kind") == "big_meal" else "", _food_drift(today)),
         "weight": weight,
         "basics": du.health_basics(stats, acts, _optional_rows("food", "protein_g"),
                                    _optional_rows("evening_checkin", "alcohol_drinks"), kg, today),
