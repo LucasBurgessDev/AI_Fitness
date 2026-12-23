@@ -98,7 +98,8 @@ def run(email: str, action: dict) -> str:
     if kind == "calendar":
         import calendar_store
         import plan_store
-        r = calendar_store.create_event_for_session(email, {"title": a["title"], "date": a["day"], "target_duration_min": a["minutes"], "note": a["notes"]}, start_time=a["start_time"])
+        r = calendar_store.create_event_for_session(email, {"title": a["title"], "date": a["day"], "target_duration_min": a["minutes"], "note": a["notes"]},
+                                                    start_time=a["start_time"], event_id=action["id"])
         if r.get("not_connected"):
             raise ValueError("Your calendar isn't connected. Sign out and back in to connect it.")
         if not r.get("ok"):

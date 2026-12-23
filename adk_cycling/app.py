@@ -366,7 +366,8 @@ async def api_chat_action(request: Request):
         else:
             result = await asyncio.to_thread(coach_actions.run, session["email"], card)
             card = {**card, "state": "done", "result": result}
-            bq_cache.clear()
+            if card["kind"] != "calendar":  # an event changes none of the app's own data
+                bq_cache.clear()
         try:
             await asyncio.to_thread(session_store.update_card, session["email"], session_id, card)
         except Exception as exc:  # it happened, so don't invite a second go
@@ -2005,21 +2006,15 @@ async def api_plan_sync_calendar(request: Request):
         today_iso = date.today().isoformat()
         sessions = plan.get("sessions") or []
         updated = list(sessions)
-        synced = 0
-        skipped = 0
-        not_connected = False
-        for i, s in enumerate(sessions):
-            if s.get("session_type") == "rest" or s.get("date", "") < today_iso or s.get("calendar_event_id"):
-                continue
-            result = calendar_store.create_event_for_session(session["email"], s)
-            if result.get("not_connected"):
-                not_connected = True
-                break
-            if result.get("ok"):
-                updated[i] = {**s, "calendar_event_id": result["event_id"]}
-                synced += 1
-            else:
-                skipped += 1
+        todo = [i for i, s in enumerate(sessions)
+                if s.get("session_type") != "rest" and s.get("date", "") >= today_iso and not s.get("calendar_event_id")]
+        results = calendar_store.create_events(session["email"], [sessions[i] for i in todo])
+        for i, r in zip(todo, results):
+            if r["ok"]:
+                updated[i] = {**sessions[i], "calendar_event_id": r["event_id"]}
+        synced = sum(r["ok"] for r in results)
+        not_connected = any(r.get("not_connected") for r in results)
+        skipped = 0 if not_connected else len(results) - synced
         if synced:
             plan_store.save({**plan, "sessions": updated})
 

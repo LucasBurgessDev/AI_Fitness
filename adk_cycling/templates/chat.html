@@ -254,11 +254,12 @@
     if (c.state !== 'open') return;
     const act = async dismiss => {
       const said = box.querySelector('.said'), all = box.querySelectorAll('button'); all.forEach(b => b.disabled = true); said.hidden = true;
+      const yes = box.querySelector('.yes'); if (!dismiss) yes.textContent = c.kind === 'calendar' ? 'Adding…' : 'Saving…';
       try {
         const res = await fetch('/api/chat/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({session_id: convId, card_id: c.id, dismiss})}), d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.detail || "Couldn't do that. Try again.");
         drawOffer(box, d, true);
-      } catch (e) { said.textContent = e.message; said.hidden = false; all.forEach(b => b.disabled = false); }
+      } catch (e) { said.textContent = e.message; said.hidden = false; yes.textContent = c.button; all.forEach(b => b.disabled = false); }
     };
     box.querySelector('.yes').onclick = () => act(false); box.querySelector('.no').onclick = () => act(true);
   }

@@ -753,7 +753,7 @@ def _auto_save_insights(
 def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -> Runner:
     # --- Google Calendar tools (closures capturing user_email) ---
 
-    def list_calendar_events(days_ahead: int = 14) -> str:
+    async def list_calendar_events(days_ahead: int = 14) -> str:
         """List upcoming Google Calendar events.
 
         Args:
@@ -764,24 +764,14 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
             Returns a message if calendar is not connected.
         """
         import calendar_store
-        creds = calendar_store.load_tokens(user_email)
-        if creds is None:
-            return _NOT_CONNECTED
         try:
-            import datetime
-            from googleapiclient.discovery import build
-            service = build("calendar", "v3", credentials=creds)
-            now = datetime.datetime.utcnow()
-            time_min = now.isoformat() + "Z"
-            time_max = (now + datetime.timedelta(days=days_ahead)).isoformat() + "Z"
-            result = service.events().list(
-                calendarId="primary",
-                timeMin=time_min,
-                timeMax=time_max,
-                singleEvents=True,
-                orderBy="startTime",
-                maxResults=50,
-            ).execute()
+            from datetime import datetime, timedelta, timezone
+            now = datetime.now(timezone.utc)
+            result = await asyncio.to_thread(calendar_store.call, user_email, "GET", params={
+                "timeMin": now.isoformat(), "timeMax": (now + timedelta(days=days_ahead)).isoformat(),
+                "singleEvents": "true", "orderBy": "startTime", "maxResults": 50,
+                "fields": "items(id,summary,description,start)",
+            })
             events = result.get("items", [])
             if not events:
                 return f"No events found in the next {days_ahead} days."
@@ -796,11 +786,13 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
                     line += f"\n  {desc}"
                 lines.append(line)
             return "\n".join(lines)
+        except calendar_store.NotConnected:
+            return _NOT_CONNECTED
         except Exception as exc:
             LOGGER.error("list_calendar_events error: %s", exc)
             return f"Error fetching calendar events: {exc}"
 
-    def delete_calendar_event(event_id: str) -> str:
+    async def delete_calendar_event(event_id: str) -> str:
         """Delete a Google Calendar event by ID.
 
         Args:
@@ -810,14 +802,12 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
             Confirmation or error message.
         """
         import calendar_store
-        creds = calendar_store.load_tokens(user_email)
-        if creds is None:
-            return _NOT_CONNECTED
+        from urllib.parse import quote
         try:
-            from googleapiclient.discovery import build
-            service = build("calendar", "v3", credentials=creds)
-            service.events().delete(calendarId="primary", eventId=event_id).execute()
+            await asyncio.to_thread(calendar_store.call, user_email, "DELETE", "/" + quote(event_id, safe=""))
             return f"Event {event_id} deleted successfully."
+        except calendar_store.NotConnected:
+            return _NOT_CONNECTED
         except Exception as exc:
             LOGGER.error("delete_calendar_event error: %s", exc)
             return f"Error deleting calendar event: {exc}"
