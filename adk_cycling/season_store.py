@@ -144,6 +144,21 @@ def claim_once(item: str) -> bool:
     return won
 
 
+def note_push(push_id: str, **what: Any) -> None:
+    """Keep what's known about a notification: when it went ("at"), its title, repeats
+    ("tries"), and when the phone showed it ("seen"). Never worth failing a send over."""
+    def mutate(data: dict[str, Any]) -> None:
+        kept = data.setdefault("pushes", {})
+        kept[push_id] = {**kept.pop(push_id, {}), **what}
+        data["pushes"] = dict(list(kept.items())[-20:])
+        if what.get("seen"):
+            data["push_confirms"] = True  # this phone's copy of the app knows how to
+    try:
+        update(mutate)
+    except Exception as exc:
+        LOGGER.warning("Could not note notification %s: %s", push_id, exc)
+
+
 def claim(key: str, items: list[dict[str, Any]], known: list[str]) -> list[dict[str, Any]]:
     """Return the items whose id nobody has claimed yet, and claim them. The very first
     call claims everything, `known` included, and returns nothing, so switching this on

@@ -5,7 +5,7 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}{% include "_medals.html" %}
+{% block page_style %}{% include "_medals.html" %}{% include "_calendar_prompt.html" %}
 <style>
   .page-main { flex: 1; padding: 1.5rem; max-width: var(--page); margin: 0 auto; width: 100%; overflow-x: clip; }
 
@@ -38,6 +38,14 @@
   .next li > * { padding: 0.7rem 0; } .next li a { flex: 1; color: var(--text); text-decoration: none; } .next li span { color: var(--text-muted); }
   .next li:last-child { border-bottom: 0; }
   .next .did { font-size: 0.82rem; color: var(--green); margin-top: 0.7rem; }
+
+  /* ── Way into the catch-up cards ── */
+  .cu-in { display: flex; align-items: center; gap: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1rem; margin: 0 0 1rem; color: var(--text); text-decoration: none; }
+  .cu-in[hidden] { display: none; } .cu-in:hover { background: var(--surface-2); } .cu-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cu-in b { display: block; font-size: 0.98rem; font-weight: 600; } .cu-in small { display: block; color: var(--text-muted); font-size: 0.84rem; margin-top: 0.1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cu-in > span:nth-child(2) { flex: 1; min-width: 0; } .cu-in > span:last-child { color: var(--text-muted); }
+  .cu-pile { position: relative; width: 34px; height: 40px; flex: none; } .cu-pile i { position: absolute; inset: 0; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); transform: rotate(-9deg); }
+  .cu-pile i:last-child { transform: rotate(4deg); background: var(--accent); border: 0; color: var(--ground); font: 700 1.05rem/40px 'Inter', sans-serif; text-align: center; }
 
   /* ── Today strip ── */
   .now-strip { display: grid; grid-template-columns: 1fr 1fr; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 1.25rem; overflow: hidden; }
@@ -227,6 +235,10 @@
   </div>
 
   <section class="next" id="next" aria-label="Right now" aria-live="polite"></section>
+
+  <a class="cu-in" id="catchup" href="/catchup" hidden><span class="cu-pile" aria-hidden="true"><i></i><i id="cu-n"></i></span><span><b id="cu-t"></b><small id="cu-s"></small></span><span aria-hidden="true">›</span></a>
+
+  <section class="calp" id="cal-prompt" aria-label="Calendar" hidden></section>
 
   <div class="now-strip" id="now-strip" hidden></div>
 
@@ -757,6 +769,21 @@
     strip.hidden = false;
   }
 
+  // The pile of cards still to go through today. What's been dealt with is kept on this phone.
+  async function loadCatchup() {
+    const res = await fetch('/api/insights');
+    if (!res.ok) return;
+    const d = await res.json();
+    let done = [];
+    try { const s = JSON.parse(localStorage.getItem('cc-catchup')); if (s?.date === d.date) done = s.done; } catch (_) { /* start afresh */ }
+    const left = d.cards.filter(c => !done.includes(c.key)), box = document.getElementById('catchup');
+    box.hidden = !left.length;
+    if (!left.length) return;
+    document.getElementById('cu-n').textContent = left.length + (document.querySelector('#cal-prompt li') ? 1 : 0);  // it has a card too
+    document.getElementById('cu-t').textContent = done.length ? 'Finish catching up' : 'Catch up on today';
+    document.getElementById('cu-s').textContent = left.slice(0, 3).map(c => c.label).join(', ');
+  }
+
   // Reads the whole history, so it arrives after the rings rather than holding them up.
   async function loadMedals() {
     const res = await fetch('/api/achievements');
@@ -771,7 +798,9 @@
   function refreshNow() {
     if (Date.now() - nowAt < 20000) return;
     nowAt = Date.now();
-    loadNow().catch(() => { const box = document.getElementById('next'); if (!box.children.length) box.hidden = true; });
+    loadNow().catch(() => { const box = document.getElementById('next'); if (!box.children.length) box.hidden = true; })
+      // After, not alongside: both need the same data, which is quick to get a second time.
+      .then(() => CalendarPrompt.show(document.getElementById('cal-prompt'))).then(loadCatchup).catch(() => {});
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshNow(); });
   window.addEventListener('pageshow', e => { if (e.persisted) { nowAt = 0; refreshNow(); } });

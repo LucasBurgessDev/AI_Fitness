@@ -717,6 +717,62 @@ async def running_page(request: Request):
     return _season_page(request, "running.html")
 
 
+@app.get("/catchup", response_class=HTMLResponse)
+async def catchup_page(request: Request):
+    return _season_page(request, "catchup.html")
+
+
+@app.get("/api/insights")
+async def api_insights(request: Request):
+    """Today's cards for the catch-up deck, most important first."""
+    return await _season_json("get_insights", _require_session(request)["email"])
+
+
+@app.get("/api/calendar/changes")
+async def api_calendar_changes(request: Request):
+    """Where the plan and the training in their calendar have drifted apart."""
+    session = _require_session(request)
+    import asyncio
+    import calendar_sync
+    try:
+        return JSONResponse(await asyncio.to_thread(calendar_sync.pending, session["email"]))
+    except Exception as exc:
+        LOGGER.warning("Calendar changes unavailable: %s", exc)
+        raise HTTPException(status_code=502, detail="Couldn't check your calendar. Try again later.")
+
+
+@app.post("/api/calendar/changes")
+async def api_calendar_changes_answer(request: Request):
+    """Make the changes they confirmed, and don't ask again about the ones they didn't."""
+    session = _require_session(request)
+    import asyncio
+    import re as _re
+    import calendar_store
+    import calendar_sync
+    body = await request.json()
+    accept, leave = body.get("accept") or {}, body.get("leave") or []
+    if not isinstance(accept, dict) or not isinstance(leave, list) or len(accept) + len(leave) > 60 \
+            or any(t and not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(t)) for t in accept.values()):
+        raise HTTPException(status_code=400, detail="Check the times and try again.")
+    if session["email"] in _actions_running:
+        raise HTTPException(status_code=409, detail="Already on it. Give it a moment.")
+    _actions_running.add(session["email"])
+    try:
+        if not accept:
+            await asyncio.to_thread(calendar_sync.dismiss, [str(i)[:16] for i in leave])
+            return JSONResponse({"changed": 0, "failed": 0})
+        return JSONResponse(await asyncio.to_thread(calendar_sync.apply, session["email"], accept, [str(i) for i in leave]))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except calendar_store.NotConnected:
+        raise HTTPException(status_code=409, detail="Google Calendar isn't connected. Sign out and back in to connect it.")
+    except Exception as exc:
+        LOGGER.exception("Calendar changes failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Couldn't update your calendar. Try again.")
+    finally:
+        _actions_running.discard(session["email"])
+
+
 async def _season_json(fn_name: str, *args) -> JSONResponse:
     import asyncio
     import season_data
@@ -2191,6 +2247,13 @@ async def api_plan_sync_calendar(request: Request):
         skipped = 0 if not_connected else len(results) - synced
         if synced:
             plan_store.save({**plan, "sessions": updated})
+            import calendar_sync
+            import duathlon
+            usual = calendar_store.default_calendar()
+            for i, r in zip(todo, results):
+                if r["ok"]:
+                    s = sessions[i]
+                    calendar_sync.record(r["event_id"], s["title"], s["date"], s["id"], usual["id"], usual["name"], duathlon.session_sport(s))
 
         out = {"synced": synced, "skipped": skipped}
         if not_connected:
@@ -2459,9 +2522,13 @@ self.addEventListener('push', e => {
       badge: '/icon-192.png',
       // Dev and live both send reminders, so the same one can arrive twice. A
       // matching tag replaces the first instead of stacking a second.
-      tag: payload.title + new Date().toDateString(),
+      tag: payload.id || payload.title + new Date().toDateString(),
+      renotify: true,
       data: { url: payload.url },
-    })
+    }).then(() => payload.id && fetch('/api/push/seen', {
+      // Tells the server it reached the screen. Without this it's sent again.
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: payload.id }),
+    }).catch(() => {}))
   );
 });
 
@@ -2519,6 +2586,33 @@ async def push_unsubscribe(request: Request):
     return JSONResponse({"status": "unsubscribed"})
 
 
+@app.post("/api/push/seen")
+async def push_seen(request: Request):
+    """The phone has put this notification on its screen."""
+    session = _require_session(request)
+    import asyncio
+    import season_data
+    import season_store
+    push_id = str((await request.json()).get("id") or "")
+    known = await asyncio.to_thread(season_store._read_live)
+    if f":{session['email']}:" not in push_id or push_id not in (known[0].get("pushes") or {}):
+        raise HTTPException(status_code=404, detail="No such notification")
+    await asyncio.to_thread(season_store.note_push, push_id, seen=season_data.now_local().isoformat(timespec="seconds"))
+    LOGGER.info("Push shown on the phone: %s", push_id)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/push/last")
+async def push_last(request: Request):
+    """The latest notification, for Settings: when it went and whether it was shown."""
+    session = _require_session(request)
+    import asyncio
+    import season_store
+    data, _ = await asyncio.to_thread(season_store._read_live)  # Settings watches this change
+    pushes = [p for i, p in (data.get("pushes") or {}).items() if p.get("at") and f":{session['email']}:" in i]
+    return JSONResponse({"last": max(pushes, key=lambda p: p["at"], default=None), "confirms": bool(data.get("push_confirms"))})
+
+
 @app.post("/api/push/test")
 async def push_test(request: Request):
     """Send a test notification to all subscriptions for the logged-in user."""
@@ -2528,11 +2622,17 @@ async def push_test(request: Request):
     subs = push_store.get_subscriptions(session["email"])
     if not subs:
         return JSONResponse({"sent": 0, "message": "No push subscriptions found. Enable notifications first."})
-    sent = _send_push_to_subs(
-        subs, session["email"],
+    import asyncio
+    import season_data
+    import season_store
+    now = season_data.now_local()
+    push_id = f"{now:%Y%m%d%H%M%S}:{session['email']}:test"
+    await asyncio.to_thread(season_store.note_push, push_id, title="Test notification", at=now.isoformat(timespec="seconds"))
+    sent = await asyncio.to_thread(
+        _send_push_to_subs, subs, session["email"],
         "Test notification",
         "Push notifications are working for Health Coach!",
-        private_key,
+        private_key, push_id=push_id,
     )
     return JSONResponse({"sent": sent})
 
@@ -2629,6 +2729,13 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
     import season_store
 
     due = [k for k in rules.BUILD if reminders.get(f"{k}_enabled") and rules.due(now, reminders.get(f"{k}_time"))]
+    # Any the phone never confirmed go again, if there's still something to say. Not until
+    # it has confirmed one, or an old copy of the app would be sent everything four times.
+    kept = await asyncio.to_thread(season_store.load)
+    pushes = kept.get("pushes") or {}
+    again = {k: n for k in rules.BUILD if reminders.get(f"{k}_enabled") and kept.get("push_confirms")
+             and (p := pushes.get(f"{now.date()}:{email}:{k}")) and (n := rules.next_try(now, p))}
+    due = [k for k in due if f"{now.date()}:{email}:{k}" not in pushes] + list(again)
     messages: list = []
     if due:
         try:
@@ -2649,9 +2756,14 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
 
     sent = 0
     for key, message in messages:
-        if message and await asyncio.to_thread(season_store.claim_once, f"{now.date()}:{email}:{key}"):
+        n, push_id = again.get(key, 0), f"{now.date()}:{email}:{key}"
+        if message and await asyncio.to_thread(season_store.claim_once, push_id + (f":{n}" if n else "")):
             title, body, url = message
-            sent += _send_push_to_subs(subs, email, title, body, private_key, url=url)
+            # Noted first: the phone can answer before this returns.
+            await asyncio.to_thread(season_store.note_push, push_id, title=title, tries=n, **({} if n else {"at": now.isoformat(timespec="seconds")}))
+            sent += await asyncio.to_thread(_send_push_to_subs, subs, email, title, body, private_key, url=url, push_id=push_id)
+            if n:
+                LOGGER.info("Push not confirmed, sent again (%d): %s", n, push_id)
     return sent
 
 
@@ -2724,6 +2836,7 @@ def _send_push_to_subs(
     body: str,
     private_key_pem: str,
     url: str = "/",
+    push_id: str = "",
 ) -> int:
     """Send a push notification to all subscriptions. Returns count of successful sends.
 
@@ -2750,7 +2863,7 @@ def _send_push_to_subs(
                     "endpoint": sub["endpoint"],
                     "keys": {"p256dh": sub["keys"]["p256dh"], "auth": sub["keys"]["auth"]},
                 },
-                data=_json.dumps({"title": title, "body": body, "url": url}),
+                data=_json.dumps({"title": title, "body": body, "url": url, "id": push_id}),
                 vapid_private_key=vapid,
                 vapid_claims={"sub": "mailto:coach@cycling-coach.app"},
                 ttl=PUSH_TTL_SECS,

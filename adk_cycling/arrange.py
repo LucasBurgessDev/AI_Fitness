@@ -289,7 +289,7 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
                         lists[new].append(x)
                         touched |= {home, new}
                 if s.get("calendar_event_id"):
-                    notes.append(f"The entry in your calendar stays on {_name(was)}.")
+                    notes.append("The app will offer to move it in your calendar too.")
         elif do == "add":
             kind = str(c.get("sport") or "")
             if kind not in SPORTS:

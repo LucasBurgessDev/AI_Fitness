@@ -5,7 +5,7 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}{% include "_season_shared.html" %}
+{% block page_style %}{% include "_season_shared.html" %}{% include "_calendar_prompt.html" %}
 <style>
   .tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-bottom: 1rem; font-size: 0.8rem; color: var(--text-muted); }
   .tally div { white-space: nowrap; } .tally .dot { margin-right: 0.3rem; }
@@ -102,6 +102,7 @@
 
 {% block content %}
 <div class="page-main">
+  <section class="calp" id="cal-prompt" aria-label="Calendar" hidden></section>
   <div id="root" class="sub">Loading your week…</div>
 
   <div id="loading" class="loading-state"><div class="spinner"></div> Loading…</div>
@@ -355,6 +356,6 @@
     const fc = [...document.querySelectorAll('.fc button')], tell = i => { fc.forEach((b, k) => b.setAttribute('aria-pressed', k === i)); const f = D.forecast[i]; $('fc-text').textContent = `${day(f.date, {weekday: 'long'})}: ${f.text}.`; };
     fc.forEach((b, i) => { b.onclick = () => tell(i); }); if (fc.length) tell(0);
   }
-  document.addEventListener('DOMContentLoaded', () => { api('/api/today').then(renderWeek).catch(fail); loadPlan(); });
+  document.addEventListener('DOMContentLoaded', () => { api('/api/today').then(renderWeek).catch(fail).then(() => CalendarPrompt.show($('cal-prompt'))); loadPlan(); });
 </script>
 {% endblock %}

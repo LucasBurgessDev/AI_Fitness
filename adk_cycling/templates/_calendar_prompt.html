@@ -1,0 +1,74 @@
+<style>
+  .calp { background: var(--surface); border: 1px solid var(--accent); border-radius: 12px; padding: 1.1rem 1.2rem; margin-bottom: 1rem; }
+  .calp[hidden] { display: none; }
+  .calp h2 { font-size: 1.05rem; font-weight: 600; margin: 0; text-wrap: balance; }
+  .calp > p { color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; margin-top: 0.3rem; }
+  .calp ul { list-style: none; margin-top: 0.7rem; }
+  .calp li { display: flex; align-items: center; gap: 0.7rem; border-top: 1px solid var(--border); padding: 0.65rem 0; }
+  .calp label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.7rem; font-size: 0.92rem; cursor: pointer; }
+  .calp label small { display: block; color: var(--text-muted); font-size: 0.8rem; line-height: 1.45; margin-top: 0.1rem; }
+  .calp input[type=checkbox] { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+  .calp input[type=time] { flex: none; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem; min-height: 42px; font: 500 0.95rem 'Inter', sans-serif; color-scheme: dark; }
+  [data-theme="light"] .calp input[type=time] { color-scheme: light; }
+  .calp input:disabled { opacity: 0.45; }
+  .calp-go { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.6rem; }
+  .calp-go button { font: 600 0.95rem 'Inter', sans-serif; border: 0; border-radius: 10px; padding: 0.75rem 1.2rem; cursor: pointer; background: var(--accent); color: var(--ground); }
+  .calp-go button + button { background: none; color: var(--text-muted); font-weight: 500; font-size: 0.9rem; padding: 0.75rem 0.8rem; }
+  .calp-go button:disabled { opacity: 0.5; cursor: default; }
+  .calp :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .calp .calp-err { color: var(--watts); }
+</style>
+<script>
+  // Asks before the training in their Google Calendar is changed to match the plan.
+  // Shows nothing when it already matches, or when there's no calendar to ask about.
+  const CalendarPrompt = (() => {
+    const make = (tag, text, props) => Object.assign(document.createElement(tag), {textContent: text || ''}, props);
+    async function load() {
+      const res = await fetch('/api/calendar/changes');
+      return res.ok ? (await res.json()).rows : [];
+    }
+    function draw(box, rows, onDone) {
+      if (!rows.length) { box.hidden = true; box.replaceChildren(); onDone && onDone(false); return; }
+      const list = make('ul'), said = make('p', '', {role: 'status'}), go = make('div', '', {className: 'calp-go'});
+      const lines = rows.map(r => {
+        const li = make('li'), label = make('label'), on = make('input', '', {type: 'checkbox', checked: true}), words = make('span', r.title);
+        words.append(make('small', r.text + (r.calendar ? ` (${r.calendar})` : '')));
+        label.append(on, words); li.append(label);
+        const at = r.start ? make('input', '', {type: 'time', value: r.start, required: true}) : null;
+        if (at) { at.setAttribute('aria-label', `Start time for ${r.title}`); li.append(at); }
+        on.onchange = () => { if (at) at.disabled = !on.checked; count(); };
+        list.append(li);
+        return {r, on, at};
+      });
+      const yes = make('button', 'Update calendar', {type: 'button'}), no = make('button', 'Not now', {type: 'button'});
+      const count = () => { yes.disabled = !lines.some(l => l.on.checked); };
+      const answer = async accept => {
+        if (lines.some(l => l.at && l.on.checked && !l.at.value)) { said.textContent = 'Pick a start time first.'; said.className = 'calp-err'; return; }
+        yes.disabled = no.disabled = true; said.className = ''; said.textContent = accept ? 'Updating your calendar…' : '';
+        const take = lines.filter(l => accept && l.on.checked), leave = lines.filter(l => !take.includes(l)).map(l => l.r.id);
+        try {
+          const res = await fetch('/api/calendar/changes', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({accept: Object.fromEntries(take.map(l => [l.r.id, l.at ? l.at.value : ''])), leave})});
+          const d = await res.json().catch(() => ({}));
+          if (res.status === 409) { draw(box, await load(), onDone); if (!box.hidden) box.querySelector('[role=status]').textContent = d.detail; return; }
+          if (!res.ok) throw new Error(d.detail || "Couldn't update your calendar. Try again.");
+          if (d.failed) {
+            draw(box, await load(), onDone);
+            if (!box.hidden) { const s = box.querySelector('[role=status]'); s.className = 'calp-err'; s.textContent = `${d.changed} updated. ${d.failed} didn't go through, so try ${d.failed === 1 ? 'it' : 'them'} again.`; }
+            return;
+          }
+          if (accept) { box.replaceChildren(make('p', `✓ Your calendar matches your plan. ${d.changed} change${d.changed === 1 ? '' : 's'} made.`, {role: 'status'})); }
+          else { box.hidden = true; }
+          onDone && onDone(accept);
+        } catch (e) { said.className = 'calp-err'; said.textContent = e.message; no.disabled = false; count(); }
+      };
+      yes.onclick = () => answer(true); no.onclick = () => answer(false);
+      go.append(yes, no);
+      box.replaceChildren(make('h2', 'Your plan has changed. Update your calendar?'), make('p', rows.some(r => r.start) ? 'Untick anything to leave as it is. You can change the times.' : 'Untick anything to leave as it is.'), list, said, go);
+      box.className = 'calp'; box.hidden = false;
+    }
+    // Leaves the box alone while they're part way through answering.
+    async function show(box) { if (box.contains(document.activeElement)) return; try { draw(box, await load()); } catch (_) { box.hidden = true; } }
+    return {load, draw, show};
+  })();
+</script>
