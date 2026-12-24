@@ -729,13 +729,17 @@ async def api_insights(request: Request):
 
 
 @app.get("/api/calendar/changes")
-async def api_calendar_changes(request: Request):
-    """Where the plan and the training in their calendar have drifted apart."""
+async def api_calendar_changes(request: Request, week: str = ""):
+    """Where the plan and the training in their calendar have drifted apart, or with
+    week=next, what next week is missing."""
     session = _require_session(request)
     import asyncio
+    import calendar_store
     import calendar_sync
     try:
-        return JSONResponse(await asyncio.to_thread(calendar_sync.pending, session["email"]))
+        return JSONResponse(await asyncio.to_thread(calendar_sync.pending, session["email"], week == "next"))
+    except calendar_store.NotConnected:
+        raise HTTPException(status_code=409, detail="Google Calendar isn't connected. Sign out and back in to connect it.")
     except Exception as exc:
         LOGGER.warning("Calendar changes unavailable: %s", exc)
         raise HTTPException(status_code=502, detail="Couldn't check your calendar. Try again later.")
@@ -761,7 +765,7 @@ async def api_calendar_changes_answer(request: Request):
         if not accept:
             await asyncio.to_thread(calendar_sync.dismiss, [str(i)[:16] for i in leave])
             return JSONResponse({"changed": 0, "failed": 0})
-        return JSONResponse(await asyncio.to_thread(calendar_sync.apply, session["email"], accept, [str(i) for i in leave]))
+        return JSONResponse(await asyncio.to_thread(calendar_sync.apply, session["email"], accept, [str(i) for i in leave], body.get("week") == "next"))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except calendar_store.NotConnected:

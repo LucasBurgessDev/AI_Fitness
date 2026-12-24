@@ -115,19 +115,21 @@ def _offered(rows: list[dict], skip: list[str]) -> list[dict]:
 
 
 def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[str], gone: list[dict],
-            busy: dict[str, list[tuple[str, int, int]]], skip: list[str], loose: Optional[list[dict]] = None) -> list[dict]:
+            busy: dict[str, list[tuple[str, int, int]]], skip: list[str], loose: Optional[list[dict]] = None, fill: Optional[date] = None) -> list[dict]:
     """What the calendar needs to match the plan, one row each.
 
     events: the app's, as they are in Google. sessions: still to do, as shown today.
     done: sports done today. gone: the app's events they've deleted, which stay deleted.
     busy: {date: [(event id, start, end)]} in minutes, everything in their calendar.
-    loose: training in their calendar that the app has no note of."""
+    loose: training in their calendar that the app has no note of.
+    fill: the Monday of a week they've asked to add. Only what that week is missing comes back,
+    including anything they turned down or deleted before."""
     today, clock = now.date().isoformat(), now.hour * 60 + now.minute
     last = (arrange.monday_of(now.date()) + timedelta(days=13)).isoformat()  # as far as the plan goes
     # Today's are settled once they're done or have started.
     past = {e["kind"] for e in events if e["date"] == today and _mins(e["start"]) <= clock} | done
     weeks: dict[date, int] = {}
-    for e in events:
+    for e in events + (loose or []):  # old training counts, or taking it off would leave the week empty
         weeks[arrange.monday_of(du._d(e["date"]))] = weeks.get(arrange.monday_of(du._d(e["date"])), 0) + 1
     ahead = [e for e in events if today <= e["date"] <= last and not (e["date"] == today and e["kind"] in past)]
     todo = [s for s in sessions if not (s["date"] == today and s["kind"] in past)]
@@ -142,6 +144,10 @@ def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[s
         else:
             old.append(e)
 
+    if fill:
+        rows = _offered([{"op": "add", "event": None, "to": s} for s in new if arrange.monday_of(du._d(s["date"])) == fill and s["date"] > today], [])
+        return _timed(rows, events, busy, today, clock)
+
     rows = []
     for e, s in pairs:
         moved, other = e["date"] != s["date"], e["kind"] != s["kind"] or _base(e["title"]) != _base(s["title"])
@@ -155,9 +161,11 @@ def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[s
     deleted = {(g["date"], g["kind"]) for g in gone}
     rows += [{"op": "add", "event": None, "to": s} for s in new
              if (w := arrange.monday_of(du._d(s["date"]))) in changing and weeks.get(w, 0) >= 2 and s["date"] > today and (s["date"], s["kind"]) not in deleted]
-    rows = _offered(rows, skip)
+    return _timed(_offered(rows, skip), events, busy, today, clock)
 
-    # Times: where they had it, unless it crosses between a work day and a day off.
+
+def _timed(rows: list[dict], events: list[dict], busy: dict[str, list[tuple[str, int, int]]], today: str, clock: int) -> list[dict]:
+    """Rows with start times: where they had it, unless it crosses between a work day and a day off."""
     leaving = {r["event"]["id"] for r in rows if r["op"] in ("move", "remove")}
     taken = {d: [(a, b) for i, a, b in slots if i not in leaving] for d, slots in busy.items()}
     for r in sorted((r for r in rows if r["op"] in ("move", "add")), key=lambda r: r["to"]["date"]):
@@ -312,26 +320,30 @@ def _garmin_ended() -> bool:
     return bool(plan.get("plan_id")) and not plan.get("active")
 
 
-def _work_out(email: str) -> list[dict]:
+def _work_out(email: str, next_week: bool = False) -> list[dict]:
     import season_data
     now = season_data.now_local()
     known = _known(email)
     first = arrange.monday_of(now.date())
     ahead = {i: e for i, e in known["events"].items() if e["date"] >= first.isoformat()}
     events, gone, busy, loose = _read(email, ahead, first, first + timedelta(days=13))
-    if not events and not loose:
+    if not events and not loose and not next_week:
         return []
     day = season_data.get_today()
-    if not day["has_plan"] and not _garmin_ended():
+    if not next_week and not day["has_plan"] and not _garmin_ended():
         loose = []
         events = [e for e in events if not e["session"].startswith("garmin-")]
     todo, done = _plan_rows(day)
-    return changes(now, events, todo, done, gone, busy, known["skip"], [e for e in loose if e["id"] not in known["events"]])
+    return changes(now, events, todo, done, gone, busy, known["skip"], [e for e in loose if e["id"] not in known["events"]],
+                   first + timedelta(days=7) if next_week else None)
 
 
-def pending(email: str) -> dict[str, Any]:
-    """What to ask about. Empty when it all matches or no calendar is connected."""
+def pending(email: str, next_week: bool = False) -> dict[str, Any]:
+    """What to ask about. Empty when it all matches or no calendar is connected.
+    next_week: they've asked to add next week, so NotConnected is raised for them to see."""
     import calendar_store
+    if next_week:
+        return {"rows": [shown(r) for r in _work_out(email, True)]}
     try:
         return {"rows": [shown(r) for r in _work_out(email)]}
     except calendar_store.NotConnected:
@@ -348,14 +360,14 @@ def dismiss(ids: list[str]) -> None:
     season_store.update(mutate)
 
 
-def apply(email: str, accepted: dict[str, str], turned_down: list[str]) -> dict[str, Any]:
+def apply(email: str, accepted: dict[str, str], turned_down: list[str], next_week: bool = False) -> dict[str, Any]:
     """Make the accepted changes: {row id: start time, or "" to keep it}. Works from the
     plan as it is now, and refuses if that's no longer what they agreed to."""
     import calendar_store
     import requests
     import season_store
     season_store.invalidate_cache()
-    rows = {r["id"]: r for r in _work_out(email)}
+    rows = {r["id"]: r for r in _work_out(email, next_week)}
     if not accepted or any(i not in rows for i in accepted):
         raise ValueError("Your plan has changed again since this was shown. Have another look.")
     usual = calendar_store.default_calendar()

@@ -350,7 +350,18 @@
         ${weekRows(w.days, D.date)}
         <p class="sub" style="margin-top:0.8rem">${D.has_plan ? 'Sessions marked Garmin come from your Garmin plan. The app fills in the rest, always easy.' : 'One hard ride a week at most, and the rest easy. Easy means you can chat.'}</p>
         <a class="btn-quiet ask" href="/chat?ask=${encodeURIComponent('Can you move my week around? ')}">Something come up? Rearrange it</a><p class="sub" id="watch-line" style="margin-top:0.8rem" hidden></p></section>
-      <details class="card"${[0, 5, 6].includes(new Date(D.date + 'T12:00').getDay()) ? ' open' : ''}><summary><h2>Next week</h2></summary>${weekRows(D.next_week.days, D.date)}</details>`;
+      <details class="card"${[0, 5, 6].includes(new Date(D.date + 'T12:00').getDay()) ? ' open' : ''}><summary><h2>Next week</h2></summary>${weekRows(D.next_week.days, D.date)}
+        ${D.next_week.days.some(d => d.items.some(s => ['suggested', 'planned'].includes(s.state))) ? '<button type="button" class="btn-secondary" id="cal-next" style="min-height:44px;margin-top:0.8rem">Add next week to calendar</button><p class="sub" id="cal-next-said" role="status" style="margin-top:0.6rem"></p><section class="calp" id="cal-next-box" aria-label="Add next week" hidden></section>' : ''}</details>`;
+    if ($('cal-next')) $('cal-next').onclick = async () => {
+      const btn = $('cal-next'), said = $('cal-next-said'), box = $('cal-next-box');
+      btn.disabled = true; said.textContent = 'Checking your calendar…';
+      try {
+        const rows = await CalendarPrompt.load('next');
+        said.textContent = rows.length ? '' : 'Nothing to add. Your calendar already has training for each of these.';
+        CalendarPrompt.draw(box, rows, added => { btn.hidden = added; if (added) CalendarPrompt.show($('cal-prompt')); }, 'next');
+      } catch (e) { said.textContent = e.message; }
+      btn.disabled = false;
+    };
     api('/api/garmin/sessions').then(g => { const n = g.count; $('watch-line').hidden = false;
       $('watch-line').innerHTML = !g.on ? '<a class="link" href="/settings#garmin">Send these to your watch</a>' : g.error ? `Not all on your Garmin yet. <a class="link" href="/settings#garmin">See why</a>` : `${n} of these ${n === 1 ? 'is' : 'are'} on your Garmin.${g.clash.length ? ' <a class="link" href="/settings#garmin">Some were left out</a>' : ''}`; }).catch(() => {});
     const fc = [...document.querySelectorAll('.fc button')], tell = i => { fc.forEach((b, k) => b.setAttribute('aria-pressed', k === i)); const f = D.forecast[i]; $('fc-text').textContent = `${day(f.date, {weekday: 'long'})}: ${f.text}.`; };

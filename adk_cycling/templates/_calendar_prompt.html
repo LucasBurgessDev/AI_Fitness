@@ -23,11 +23,13 @@
   // Shows nothing when it already matches, or when there's no calendar to ask about.
   const CalendarPrompt = (() => {
     const make = (tag, text, props) => Object.assign(document.createElement(tag), {textContent: text || ''}, props);
-    async function load() {
-      const res = await fetch('/api/calendar/changes');
+    async function load(week) {
+      const res = await fetch('/api/calendar/changes' + (week ? `?week=${week}` : ''));
+      if (week && !res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Couldn't check your calendar. Try again later.");
       return res.ok ? (await res.json()).rows : [];
     }
-    function draw(box, rows, onDone) {
+    // week: 'next' when they've asked to add next week, rather than being asked about changes.
+    function draw(box, rows, onDone, week) {
       if (!rows.length) { box.hidden = true; box.replaceChildren(); onDone && onDone(false); return; }
       const list = make('ul'), said = make('p', '', {role: 'status'}), go = make('div', '', {className: 'calp-go'});
       const lines = rows.map(r => {
@@ -40,24 +42,24 @@
         list.append(li);
         return {r, on, at};
       });
-      const yes = make('button', 'Update calendar', {type: 'button'}), no = make('button', 'Not now', {type: 'button'});
+      const yes = make('button', week ? 'Add to calendar' : 'Update calendar', {type: 'button'}), no = make('button', 'Not now', {type: 'button'});
       const count = () => { yes.disabled = !lines.some(l => l.on.checked); };
       const answer = async accept => {
         if (lines.some(l => l.at && l.on.checked && !l.at.value)) { said.textContent = 'Pick a start time first.'; said.className = 'calp-err'; return; }
-        yes.disabled = no.disabled = true; said.className = ''; said.textContent = accept ? 'Updating your calendar…' : '';
+        yes.disabled = no.disabled = true; said.className = ''; said.textContent = accept ? week ? 'Adding to your calendar…' : 'Updating your calendar…' : '';
         const take = lines.filter(l => accept && l.on.checked), leave = lines.filter(l => !take.includes(l)).map(l => l.r.id);
         try {
           const res = await fetch('/api/calendar/changes', {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({accept: Object.fromEntries(take.map(l => [l.r.id, l.at ? l.at.value : ''])), leave})});
+            body: JSON.stringify({accept: Object.fromEntries(take.map(l => [l.r.id, l.at ? l.at.value : ''])), leave: week ? [] : leave, week})});
           const d = await res.json().catch(() => ({}));
-          if (res.status === 409) { draw(box, await load(), onDone); if (!box.hidden) box.querySelector('[role=status]').textContent = d.detail; return; }
+          if (res.status === 409) { draw(box, await load(week), onDone, week); if (!box.hidden) box.querySelector('[role=status]').textContent = d.detail; return; }
           if (!res.ok) throw new Error(d.detail || "Couldn't update your calendar. Try again.");
           if (d.failed) {
-            draw(box, await load(), onDone);
+            draw(box, await load(week), onDone, week);
             if (!box.hidden) { const s = box.querySelector('[role=status]'); s.className = 'calp-err'; s.textContent = `${d.changed} updated. ${d.failed} didn't go through, so try ${d.failed === 1 ? 'it' : 'them'} again.`; }
             return;
           }
-          if (accept) { box.replaceChildren(make('p', `✓ Your calendar matches your plan. ${d.changed} change${d.changed === 1 ? '' : 's'} made.`, {role: 'status'})); }
+          if (accept) { box.replaceChildren(make('p', week ? `✓ ${d.changed} session${d.changed === 1 ? '' : 's'} added to your calendar.` : `✓ Your calendar matches your plan. ${d.changed} change${d.changed === 1 ? '' : 's'} made.`, {role: 'status'})); }
           else { box.hidden = true; }
           onDone && onDone(accept);
         } catch (e) { said.className = 'calp-err'; said.textContent = e.message; no.disabled = false; count(); }
@@ -65,7 +67,7 @@
       count();
       yes.onclick = () => answer(true); no.onclick = () => answer(false);
       go.append(yes, no);
-      box.replaceChildren(make('h2', 'Your plan has changed. Update your calendar?'), make('p', rows.some(r => r.start) ? 'Only ticked ones change. You can edit the times.' : 'Only ticked ones change.'), list, said, go);
+      box.replaceChildren(make('h2', week ? 'Add next week to your calendar?' : 'Your plan has changed. Update your calendar?'), make('p', week ? 'Only ticked ones are added. You can edit the times.' : rows.some(r => r.start) ? 'Only ticked ones change. You can edit the times.' : 'Only ticked ones change.'), list, said, go);
       box.className = 'calp'; box.hidden = false;
     }
     // Leaves the box alone while they're part way through answering.
