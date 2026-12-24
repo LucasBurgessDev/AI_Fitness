@@ -37,10 +37,15 @@ def today_local() -> date:
     return now_local().date()
 
 
+_bq: list = []  # one connection, kept: opening it takes longer than most cached answers
+
+
 def _query(sql: str) -> list[dict]:
     import bq_cache
     from google.cloud import bigquery
-    client = bigquery.Client(project=PROJECT_ID)
+    if not _bq:
+        _bq.append(bigquery.Client(project=PROJECT_ID))
+    client = _bq[0]
     for _ in range(5):
         try:
             return bq_cache.query(client, sql)
@@ -400,6 +405,27 @@ def get_next(email: str) -> dict[str, Any]:
     return {**day, "log": log, "next_up": next_up.next_up(now, day, log, load_stats(), load_activities(56),
                                               reminders.get("evening_checkin_time"), skin,
                                               reminders.get("morning_checkin_time") if reminders.get("morning_checkin_enabled") else None)}
+
+
+def get_insights(email: str) -> dict[str, Any]:
+    """Today's catch-up cards. The day itself is needed; anything else that can't be
+    read just means one card fewer."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import insights
+    since = (today_local() - timedelta(days=8)).isoformat()
+
+    def spare(fn, fallback):
+        try:
+            return fn()
+        except Exception as exc:
+            LOGGER.warning("Catch-up card skipped: %s", exc)
+            return fallback
+    with ThreadPoolExecutor(4) as pool:
+        day, food = pool.submit(get_today), pool.submit(spare, lambda: _query(f"SELECT date, calories_eaten, protein_g FROM {food_days()} WHERE date >= '{since}' AND logged"), [])
+        habits, mind = pool.submit(spare, lambda: get_patterns()["habits"], []), pool.submit(spare, lambda: get_mind()["grateful"], [])
+        day, food, habits, mind = day.result(), food.result(), habits.result(), mind.result()
+    return {"date": day["date"], "cards": insights.build(now_local(), day, load_stats(), food, habits, mind)}
 
 
 def get_season() -> dict[str, Any]:

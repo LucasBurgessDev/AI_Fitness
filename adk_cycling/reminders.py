@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 GRACE_MIN = 20  # the scheduler runs every five minutes and can be late
+TRY_AGAIN = (10, 30, 60)  # minutes after the first, while the phone hasn't said it showed it
 Message = Optional[tuple[str, str, str]]  # title, body, url
 
 
@@ -19,6 +20,16 @@ def due(now: datetime, at: Optional[str]) -> bool:
     except ValueError:
         return False
     return 0 <= late < GRACE_MIN
+
+
+def next_try(now: datetime, push: dict[str, Any]) -> int:
+    """Which repeat of an unconfirmed reminder is due, or 0. The server only knows that
+    Google took it; the phone reports back when it has actually put it on the screen."""
+    if push.get("seen"):
+        return 0
+    late = (now - datetime.fromisoformat(push["at"])).total_seconds() / 60
+    n = sum(late >= m for m in TRY_AGAIN)
+    return n if n > push.get("tries", 0) and late < TRY_AGAIN[-1] + GRACE_MIN else 0
 
 
 def _because(day: dict[str, Any]) -> str:

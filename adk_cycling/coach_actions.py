@@ -42,8 +42,9 @@ def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: s
     day, start = date.fromisoformat(day).isoformat(), time.fromisoformat(start_time).strftime("%H:%M")
     if not 5 <= int(minutes) <= 720:
         raise ValueError("minutes must be between 5 and 720.")
+    plan_id = session_id  # so the event can follow the session when the plan changes
     if session_id.startswith(("app-", "you-")):
-        session_id = ""  # only Garmin sessions keep a link to their event
+        session_id = ""  # only Garmin sessions keep the event's id themselves
     if session_id:
         _plan_session(session_id)
     try:
@@ -53,7 +54,7 @@ def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: s
     main = cal["id"] == calendar_store.MAIN["id"]
     return _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min" + ("" if main else f", on {cal['name']}"),
                   "Add to calendar" if main or len(cal["name"]) > 24 else f"Add to {cal['name']}",
-                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id,
+                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id, "plan_id": plan_id,
                    "calendar_id": cal["id"], "calendar_name": "" if main else cal["name"]})
 
 
@@ -116,6 +117,8 @@ def run(email: str, action: dict) -> str:
             raise ValueError(f"You can't add events to {where}. Its owner may have changed your access.")
         if not r.get("ok"):
             raise ValueError("Google Calendar didn't accept that. Try again.")
+        import calendar_sync
+        calendar_sync.record(r["event_id"], a["title"], a["day"], a.get("plan_id") or a.get("session_id") or "", a.get("calendar_id") or "", a.get("calendar_name") or "")
         if a.get("session_id"):
             try:
                 plan = plan_store.load()

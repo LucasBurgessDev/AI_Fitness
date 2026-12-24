@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}Catch up · Health Coach{% endblock %}
+
+{% block page_style %}
+<style>
+  .cu { flex: 1; width: 100%; max-width: 480px; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; min-height: calc(var(--app-height, 100vh) - 52px - 72px - env(safe-area-inset-bottom, 0px)); overflow-x: clip; }
+  .cu-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 44px; }
+  .cu-top h1 { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.02em; }
+  .cu-top span { color: var(--text-muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+  .cu-bar { display: flex; gap: 4px; margin: 0.3rem 0 1.1rem; } .cu-bar i { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-2); } .cu-bar i.on { background: var(--accent); }
+  .deck { position: relative; flex: 1; display: grid; min-height: 340px; }
+  .ic { --t: var(--accent); grid-area: 1 / 1; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow-md); padding: 1.4rem 1.4rem 1.2rem; display: flex; flex-direction: column; min-width: 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; will-change: transform; }
+  .ic.good { --t: var(--green); } .ic.warn { --t: var(--amber); } .ic.bad { --t: var(--watts); }
+  .ic.top { cursor: grab; z-index: 3; } .ic.held { cursor: grabbing; }
+  .ic.fly { transition: transform 0.28s ease-out, opacity 0.28s; } .ic.back { transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+  .ic.under { transform: translateY(12px) scale(0.955); z-index: 2; } .ic.under2 { transform: translateY(24px) scale(0.91); z-index: 1; } .ic:is(.under, .under2) { position: absolute; inset: 0; overflow: hidden; } .ic:is(.under, .under2) > * { visibility: hidden; }  /* a tall card waiting its turn mustn't stretch this one */
+  .ic-label { font-size: 0.85rem; font-weight: 500; color: var(--text-muted); } .ic-label::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--t); margin-right: 0.5rem; }
+  .ic-num { font-size: 3.1rem; font-weight: 700; letter-spacing: -0.04em; line-height: 1.05; margin-top: 1.1rem; font-variant-numeric: tabular-nums; } .ic-num small { font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--text-muted); margin-left: 0.4rem; }
+  .ic h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin-top: 0.8rem; text-wrap: balance; overflow-wrap: anywhere; }
+  .ic > p { color: var(--text-muted); font-size: 1rem; line-height: 1.55; margin-top: 0.6rem; }
+  .ic svg.sp { width: 100%; height: 76px; margin-top: 1.1rem; overflow: visible; } .ic figcaption { font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; }
+  .ic-link { margin-top: auto; padding-top: 1.1rem; } .ic-link a { color: var(--accent); font-size: 0.92rem; font-weight: 500; text-decoration: none; display: inline-block; padding: 0.5rem 0; }
+  .ic .calp { border: 0; padding: 0; margin: 0.9rem 0 0; background: none; }
+  .stamp { position: absolute; top: 1.2rem; font-size: 0.95rem; font-weight: 700; padding: 0.35rem 0.8rem; border-radius: 999px; opacity: 0; pointer-events: none; background: var(--surface-2); color: var(--text); }
+  .stamp.yes { right: 1.2rem; background: var(--green); color: #06281D; } .stamp.no { left: 1.2rem; }
+  .cu-do { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-top: 2.4rem; }
+  .cu button.b { font: 600 1rem 'Inter', sans-serif; min-height: 52px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; } .cu button.b.p, .cu a.b.p { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  .cu button.undo { background: none; border: 0; color: var(--text-muted); font: 500 0.9rem 'Inter', sans-serif; min-height: 44px; padding: 0 0.6rem; cursor: pointer; margin: 0.3rem auto 0; } .cu button.undo:disabled { visibility: hidden; }
+  .cu :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .end { margin: auto 0; text-align: center; padding: 2rem 0; } .end h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.02em; } .end p { color: var(--text-muted); line-height: 1.55; margin: 0.5rem 0 1.4rem; }
+  .end .b { display: flex; align-items: center; justify-content: center; width: 100%; margin-top: 0.6rem; text-decoration: none; font-weight: 600; min-height: 52px; border-radius: 14px; }
+  .cu [hidden] { display: none; }
+  @media (prefers-reduced-motion: reduce) { .ic.fly, .ic.back { transition: opacity 0.15s; } }
+</style>
+{% include "_calendar_prompt.html" %}
+{% endblock %}
+
+{% block content %}
+<main class="cu">
+  <div class="cu-top"><h1>Catch up</h1><span id="left"></span></div>
+  <div class="cu-bar" id="bar" aria-hidden="true"></div>
+  <div class="deck" id="deck"><div class="end"><p>Picking out what matters today…</p></div></div>
+  <div class="cu-do" id="do" hidden><button class="b" id="later" type="button">Keep for later</button><button class="b p" id="got" type="button">Got it</button></div>
+  <button class="undo" id="undo" type="button" disabled>Undo</button>
+  <div role="status" id="live" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)"></div>
+</main>
+{% endblock %}
+
+{% block page_script %}
+<script>
+  // Swipe right (or Got it) and a card is done for today. Left keeps it for later.
+  const $ = id => document.getElementById(id), KEY = 'cc-catchup';
+  const mk = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+  const read = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.date === date ? s : {date, done: []}; } catch (_) { return {date, done: []}; } };
+  let date = '', all = [], queue = [], later = [], past = [], busy = false;
+
+  function spark(c) {
+    const v = c.spark, W = 300, H = 70, known = v.filter(x => x != null), lo = Math.min(...known, c.usual ?? Infinity), hi = Math.max(...known, c.usual ?? -Infinity), span = hi - lo || 1;
+    const x = i => 4 + i / (v.length - 1) * (W - 8), y = n => H - 6 - (n - lo) / span * (H - 12), at = v.map((n, i) => n == null ? null : [x(i), y(n)]).filter(Boolean), end = at[at.length - 1];
+    const fig = mk('figure'), ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', `0 0 ${W} ${H}`); s.setAttribute('class', 'sp'); s.setAttribute('preserveAspectRatio', 'none'); s.setAttribute('aria-hidden', 'true');
+    const put = (tag, a) => { const e = document.createElementNS(ns, tag); for (const k in a) e.setAttribute(k, a[k]); e.setAttribute('vector-effect', 'non-scaling-stroke'); s.append(e); };
+    if (c.usual != null) put('line', {x1: 0, x2: W, y1: y(c.usual), y2: y(c.usual), stroke: 'var(--text-muted)', 'stroke-dasharray': '4 4', 'stroke-width': 1});
+    put('polyline', {points: at.map(p => p.join()).join(' '), fill: 'none', stroke: 'var(--t)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'});
+    put('line', {x1: end[0], x2: end[0], y1: end[1], y2: end[1], stroke: 'var(--t)', 'stroke-width': 9, 'stroke-linecap': 'round'});
+    fig.append(s, mk('figcaption', `Last ${v.length} days${c.usual != null ? '. The dashed line is your usual' : ''}`));
+    return fig;
+  }
+
+  function face(c) {
+    const a = mk('article', '', `ic ${c.tone || ''}`);
+    a.append(mk('div', c.label, 'ic-label'));
+    if (c.rows) { const box = mk('div'); a.append(box); CalendarPrompt.draw(box, c.rows, () => setTimeout(() => { if (queue[0] === c) { move(true); past = []; } }, 700)); }  // answered, so there's nothing to undo
+    else {
+      if (c.value) { const n = mk('div', c.value, 'ic-num'); if (c.unit) n.append(mk('small', c.unit)); a.append(n); }
+      a.append(mk('h2', c.title)); if (c.text) a.append(mk('p', c.text));
+      if (c.spark) a.append(spark(c));
+      const l = mk('div', '', 'ic-link'), go = mk('a', c.link.text + ' ›'); go.href = c.link.href; go.draggable = false; l.append(go); a.append(l);
+    }
+    a.append(mk('span', c.rows ? 'Skip' : 'Got it', 'stamp yes'), mk('span', 'Later', 'stamp no'));
+    return a;
+  }
+
+  function draw() {
+    const gone = all.length - queue.length;
+    $('left').textContent = queue.length ? `${gone + 1} of ${all.length}` : '';
+    $('bar').replaceChildren(...all.map((_, i) => mk('i', '', i < gone ? 'on' : '')));
+    $('do').hidden = !queue.length; $('undo').disabled = !past.length;
+    if (!queue.length) return finish();
+    const cards = queue.slice(0, 3).map((c, i) => { const f = face(c); f.classList.add(['top', 'under', 'under2'][i]); if (i) f.inert = true; return f; });
+    $('deck').replaceChildren(...cards.reverse());
+    drag(cards[cards.length - 1]);
+    const c = queue[0]; $('got').textContent = c.rows ? 'Skip' : 'Got it'; $('got').classList.toggle('p', !c.rows); $('live').textContent = `${c.label}. ${c.value ? c.value + ' ' + c.unit + '. ' : ''}${c.title}. ${c.text || ''}`;
+  }
+
+  function finish() {
+    const e = mk('div', '', 'end'), home = mk('a', 'Back to Goals', 'b p'); home.href = '/goals';
+    e.append(mk('h2', later.length ? `${later.length} kept for later` : "You're all caught up"),
+      mk('p', later.length ? "They'll be waiting on Goals for the rest of today." : all.length ? 'That was everything worth knowing today. New cards tomorrow.' : 'Nothing to report yet. Sync your watch and check back.'), home);
+    if (later.length) { const b = mk('button', 'Go through them now', 'b'); b.type = 'button'; b.onclick = () => { all = queue = later; later = []; past = []; queue = [...queue]; draw(); }; e.append(b); }
+    else if (all.length) { const b = mk('button', 'See them again', 'b'); b.type = 'button'; b.onclick = () => { localStorage.removeItem(KEY); start(); }; e.append(b); }
+    $('deck').replaceChildren(e); $('live').textContent = e.querySelector('h2').textContent;
+  }
+
+  function move(got) {
+    if (busy || !queue.length) return;
+    busy = true;
+    const c = queue[0], top = $('deck').querySelector('.top'), s = read(), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (got) localStorage.setItem(KEY, JSON.stringify({date, done: [...new Set([...s.done, c.key])]})); else later.push(c);
+    past.push([c, got]);
+    top.classList.remove('back'); top.classList.add('fly'); top.style.opacity = 0;
+    if (!still) top.style.transform = `translateX(${got ? 120 : -120}%) rotate(${got ? 14 : -14}deg)`;
+    setTimeout(() => { queue.shift(); busy = false; draw(); }, still ? 150 : 260);
+  }
+
+  function undo() {
+    if (busy || !past.length) return;
+    const [c, got] = past.pop(), s = read();
+    if (got) localStorage.setItem(KEY, JSON.stringify({date, done: s.done.filter(k => k !== c.key)})); else later = later.filter(x => x !== c);
+    queue.unshift(c); draw();
+  }
+
+  function drag(el) {
+    let x0 = null, y0 = 0, dx = 0, t0 = 0, live = false;
+    const yes = el.querySelector('.stamp.yes'), no = el.querySelector('.stamp.no');
+    const drop = () => { x0 = null; live = false; el.classList.remove('held'); el.classList.add('back'); el.style.transform = ''; yes.style.opacity = no.style.opacity = 0; };
+    el.onpointerdown = e => { if (busy || e.button || e.target.closest('button, input, label')) return; x0 = e.clientX; y0 = e.clientY; dx = 0; t0 = e.timeStamp; el.classList.remove('back'); };
+    el.onpointermove = e => {
+      if (x0 == null) return;
+      dx = e.clientX - x0;
+      if (!live) { if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - y0)) return; live = true; el.setPointerCapture(e.pointerId); el.classList.add('held'); }
+      el.style.transform = `translateX(${dx}px) rotate(${dx / 24}deg)`;
+      yes.style.opacity = Math.max(0, Math.min(1, dx / 90)); no.style.opacity = Math.max(0, Math.min(1, -dx / 90));
+    };
+    el.onpointerup = e => {
+      if (x0 == null) return;
+      const fast = Math.abs(dx) / Math.max(1, e.timeStamp - t0) > 0.6 && Math.abs(dx) > 40;
+      if (live && (Math.abs(dx) > 100 || fast)) { x0 = null; move(dx > 0); } else drop();
+    };
+    el.onpointercancel = drop;
+    el.addEventListener('click', e => { if (Math.abs(dx) > 8) e.preventDefault(); }, true);  // letting go over the link isn't a tap
+  }
+
+  async function start() {
+    try {
+      const [res, rows] = await Promise.all([fetch('/api/insights'), CalendarPrompt.load().catch(() => [])]);
+      if (res.status === 401) { location.href = '/login'; return; }
+      if (!res.ok) throw new Error();
+      const d = await res.json(); date = d.date;
+      const cards = d.cards, done = read().done;
+      if (rows.length) cards.splice(Math.min(2, cards.length), 0, {key: 'calendar-' + rows.map(r => r.id).join(''), label: 'Your calendar', title: 'Your plan has changed', text: '', value: '', rows});
+      all = cards.filter(c => !done.includes(c.key)); later = []; past = [];
+      queue = [...all];
+      if (!all.length && cards.length) all = cards;
+      draw();
+    } catch (_) {
+      const e = mk('div', '', 'end'), b = mk('button', 'Try again', 'b p'); b.type = 'button'; b.onclick = start;
+      e.append(mk('h2', "Couldn't load your cards"), mk('p', 'Check your connection.'), b); $('deck').replaceChildren(e);
+    }
+  }
+
+  $('got').onclick = () => move(true); $('later').onclick = () => move(false); $('undo').onclick = undo;
+  document.addEventListener('keydown', e => { if (e.target.closest('input')) return; if (e.key === 'ArrowRight') move(true); else if (e.key === 'ArrowLeft') move(false); });
+  document.addEventListener('DOMContentLoaded', start);
+</script>
+{% endblock %}

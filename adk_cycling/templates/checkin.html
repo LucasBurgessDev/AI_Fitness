@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Check-in · Health Coach{% endblock %}
 
-{% block page_style %}{% include "_season_shared.html" %}
+{% block page_style %}{% include "_season_shared.html" %}{% include "_calendar_prompt.html" %}
 <style>
   .picks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; margin-bottom: 0.8rem; }
   .picks .pick { padding: 0 0.1rem; font-size: clamp(0.7rem, 3.4vw, 0.85rem); }
@@ -366,9 +366,11 @@
       const pain = b ? b.niggles.map(n => `${n.area} ${n.pain}/10`).join(', ') : '';
       box.innerHTML = `${verdictCard(D.readiness)}
         <section class="card"><h2>Training today</h2>${sessionRows(D)}</section>
+        <section class="calp" id="cal-prompt" aria-label="Calendar" hidden></section>
         ${D.fuel ? `<section class="card"><div class="row"><div>${esc(D.fuel.label)}<small>${esc(D.fuel.why)}</small></div><a class="num link" href="/calories">${D.fuel.kcal.toLocaleString()} kcal</a></div></section>` : ''}
         <section class="card" id="body-card"><div class="row"><div>${b ? `Legs ${LEGS[b.legs - 1].toLowerCase()}${b.ill ? ', feeling ill' : ''}` : 'Legs not logged yet'}<small>${pain ? 'Pain: ' + esc(pain) : b ? 'No pain logged' : 'Add them and the plan above adjusts.'}</small></div>
           <button class="btn-quiet" id="edit-body">${b ? 'Change' : 'Add'}</button></div></section>`;
+      CalendarPrompt.show($('cal-prompt'));
       $('edit-body').onclick = () => {
         if (b) { legs = b.legs; ill = b.ill; niggles = b.niggles.map(n => ({...n})); }
         $('body-card').innerHTML = '<h2>How do your legs feel?</h2>';

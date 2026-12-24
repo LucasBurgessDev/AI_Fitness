@@ -41,7 +41,7 @@
   </nav>
   <div class="card menu" data-sec=""><a href="/logout"><span>Sign out</span></a></div>
 
-  <section class="card" data-sec="reminders" hidden><h2>This device</h2><p class="sub" id="notif-status">Notifications are off.</p>
+  <section class="card" data-sec="reminders" hidden><h2>This device</h2><p class="sub" id="notif-status">Notifications are off.</p><p class="sub" id="notif-last" hidden></p>
     <div class="btns"><button type="button" class="btn-quiet" id="notif-btn" onclick="toggleNotifications()">Turn on notifications</button><button type="button" class="btn-quiet" id="test-btn" onclick="sendTestNotification()" disabled>Send a test</button></div></section>
 
   <form method="post" action="/settings" id="form">
@@ -221,6 +221,21 @@
     notifBtn.textContent = 'Turn on notifications';
   }
 
+  // When the last one went, and whether this app was told it reached a screen.
+  async function showLast() {
+    const box = document.getElementById('notif-last');
+    try {
+      const d = await (await fetch('/api/push/last')).json(), p = d.last;
+      if (!p) return;
+      const at = s => new Date(s).toLocaleString('en-GB', {weekday: 'short', hour: '2-digit', minute: '2-digit'});
+      box.textContent = `Last one: ${p.title}, sent ${at(p.at)}. ` + (p.seen ? `Your phone showed it ${at(p.seen)}. If you didn't notice it, check Do Not Disturb, Bedtime mode and the app's notification sound.`
+        : d.confirms ? "Your phone hasn't confirmed showing it." : 'Send a test so this phone can start confirming them.');
+      box.hidden = false;
+      return p;
+    } catch (_) { /* only a nicety */ }
+  }
+  showLast();
+
   async function toggleNotifications() {
     const reg = await navigator.serviceWorker.ready;
     const existing = await reg.pushManager.getSubscription();
@@ -259,7 +274,13 @@
       setStatus('Sending test…', true);
       const resp = await fetch('/api/push/test', { method: 'POST' });
       const data = await resp.json();
-      setStatus(data.message || `Test sent to ${data.sent} subscription(s).`, (data.sent || 0) > 0);
+      setStatus(data.message || (data.sent ? 'Test sent. Waiting for your phone…' : "The test couldn't be sent. Turn notifications off and on again."), (data.sent || 0) > 0);
+      for (let i = 0; data.sent && i < 8; i++) {
+        await new Promise(r => setTimeout(r, 1500));
+        const p = await showLast();
+        if (p?.seen) { setStatus('Your phone showed the test.', true); break; }
+        if (i === 7) setStatus("Sent, but your phone hasn't confirmed it. Close and reopen the app, then try once more.", false);
+      }
     } catch (e) { setStatus('Error: ' + e.message, false); }
     finally { testBtn.disabled = false; }
   }
