@@ -238,3 +238,51 @@ def test_adding_from_the_chat_is_noted(app, monkeypatch):
     ca.run(ME, ca.offer_calendar("Dinner", "2026-12-31", "19:30", 90))
     noted = season_store.load()["calendar"]["events"]
     assert noted[offer["id"]]["session"] == "app-2026-12-31-run" and len(noted) == 2
+
+
+# ── Filling a week ──
+
+OLD = [ev(i, d, "17:30", "Endurance run", 45, "run") for i, d in (("a", "2026-12-28"), ("b", "2027-01-01"), ("c", "2027-01-03"))]
+WEEK = [RUN, se("2026-12-30", "strength", "Strength, 20 min", 20), se("2027-01-02", "ride", "Easy ride", 50)]
+
+
+def test_taking_old_training_off_offers_the_new_sessions_too():
+    rows = diff([], WEEK, loose=OLD)
+    assert [r["op"] for r in rows].count("remove") == 3
+    assert {r["to"]["date"] for r in rows if r["op"] == "add"} == {"2026-12-29", "2026-12-30", "2027-01-02"}
+
+
+def test_filling_a_week_offers_only_what_it_is_missing():
+    fill = datetime(2026, 12, 28).date()
+    ask = lambda events=(), loose=(), gone=(), skip=(): cy.changes(NOW, list(events), WEEK + [se("2026-12-26", "run", "Easy run", 30)], set(), list(gone), {}, list(skip), list(loose), fill)
+    everything = ask()
+    assert {r["op"] for r in everything} == {"add"} and [r["to"]["date"] for r in everything] == ["2026-12-29", "2026-12-30", "2027-01-02"]
+    assert len(ask(skip=[r["id"] for r in everything], gone=[RUN_EV])) == 3  # asking for them beats an earlier no
+    assert len(ask(events=[RUN_EV])) == 2 and len(ask(loose=[RUN_EV])) == 2
+
+
+def test_an_empty_week_can_be_added_once(app, monkeypatch):
+    app.items.clear()
+    season_store._cache["calendar"]["events"].clear()
+    made = []
+
+    def create(email, session, start_time, event_id, calendar_id):
+        made.append((session["date"], start_time))
+        app.items.append(item(event_id, session["date"], start_time, "18:00", session["title"]))
+        return {"ok": True, "event_id": event_id}
+    monkeypatch.setattr(calendar_store, "create_event_for_session", create)
+    assert cy.pending(ME)["rows"] == []
+    row, = cy.pending(ME, True)["rows"]
+    assert cy.apply(ME, {row["id"]: "17:30"}, [], True) == {"changed": 1, "failed": 0} and made == [("2026-12-30", "17:30")]
+    assert cy.pending(ME, True)["rows"] == []
+    with pytest.raises(ValueError):
+        cy.apply(ME, {row["id"]: "17:30"}, [], True)
+    assert len(made) == 1
+
+
+def test_asking_to_add_without_a_calendar_says_so(app, monkeypatch):
+    def off(*a, **k):
+        raise calendar_store.NotConnected()
+    monkeypatch.setattr(calendar_store, "call", off)
+    with pytest.raises(calendar_store.NotConnected):
+        cy.pending(ME, True)
