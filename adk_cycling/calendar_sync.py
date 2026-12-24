@@ -3,7 +3,8 @@ Keeps training in Google Calendar in step with the plan. The plan shifts with sl
 check-in and the weather; this works out what that means for the events the app added and
 offers it. Nothing in the calendar changes until they confirm.
 
-Only events the app added are ever touched. They're noted in the season store under
+Only events the app added are changed. Training left over from before it kept track is
+offered for removal too, but unticked: it can't tell who added it. Its own events are noted in the season store under
 "calendar": {"events": {event id: {"cal", "cal_name", "kind", "date", "session"}},
 "skip": [changes they turned down]}. Where an event is now always comes from Google, so
 one they've moved to another time by hand keeps that time.
@@ -43,6 +44,17 @@ def kind_of(title: str, session_id: str = "") -> Optional[str]:
     if m:
         return m[1]
     return next((k for k, name in quality.SHORT.items() if k in KINDS and t.startswith(name.lower())), None)
+
+
+def looks_like_training(title: str) -> Optional[str]:
+    """The sport of an event nobody noted, going by its name. Looser than kind_of, since
+    the coach used to name them freely, but "Ride to the airport" still isn't one."""
+    t = title.lower()
+    m = re.search(r"\b(run|ride|cycle|cycling|strength|brick)\b", t)
+    if kind_of(title) or not m:
+        return kind_of(title)
+    word = r"\b(easy|long|steady|hard|endurance|recovery|tempo|threshold|intervals?|sweet ?spot|vo2|z[1-5]|zone|aerobic|anaerobic|sprints?|session|training|workout|turbo|zwift)\b"
+    return {"cycle": "ride", "cycling": "ride"}.get(m[1], m[1]) if re.search(word, t) else None
 
 
 def _base(title: str) -> str:
@@ -103,12 +115,13 @@ def _offered(rows: list[dict], skip: list[str]) -> list[dict]:
 
 
 def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[str], gone: list[dict],
-            busy: dict[str, list[tuple[str, int, int]]], skip: list[str]) -> list[dict]:
+            busy: dict[str, list[tuple[str, int, int]]], skip: list[str], loose: Optional[list[dict]] = None) -> list[dict]:
     """What the calendar needs to match the plan, one row each.
 
     events: the app's, as they are in Google. sessions: still to do, as shown today.
     done: sports done today. gone: the app's events they've deleted, which stay deleted.
-    busy: {date: [(event id, start, end)]} in minutes, everything in their calendar."""
+    busy: {date: [(event id, start, end)]} in minutes, everything in their calendar.
+    loose: training in their calendar that the app has no note of."""
     today, clock = now.date().isoformat(), now.hour * 60 + now.minute
     last = (arrange.monday_of(now.date()) + timedelta(days=13)).isoformat()  # as far as the plan goes
     # Today's are settled once they're done or have started.
@@ -119,6 +132,15 @@ def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[s
     ahead = [e for e in events if today <= e["date"] <= last and not (e["date"] == today and e["kind"] in past)]
     todo = [s for s in sessions if not (s["date"] == today and s["kind"] in past)]
     pairs, spare, new = pair_up(ahead, todo)
+    old = []
+    for e in loose or []:
+        if not today <= e["date"] <= last or (e["date"] == today and (e["kind"] in done or _mins(e["start"]) <= clock)):
+            continue
+        same = next((s for s in new if (s["date"], s["kind"]) == (e["date"], e["kind"])), None)
+        if same:
+            new.remove(same)  # that session is in the calendar already
+        else:
+            old.append(e)
 
     rows = []
     for e, s in pairs:
@@ -126,6 +148,7 @@ def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[s
         if moved or other or (s["minutes"] and abs(e["minutes"] - s["minutes"]) >= SAME_LENGTH):
             rows.append({"op": "move" if moved else "change", "event": e, "to": s, "renamed": other})
     rows += [{"op": "remove", "event": e, "to": None} for e in spare]
+    rows += [{"op": "remove", "event": e, "to": None, "unsure": True} for e in old]
     rows = _offered(rows, skip)
     # Only fill gaps in a week they keep in their calendar, and only when it's changing anyway.
     changing = {arrange.monday_of(du._d(d)) for r in rows for d in (r["event"]["date"], (r["to"] or r["event"])["date"])}
@@ -158,7 +181,7 @@ def shown(r: dict) -> dict:
     s, e = r["to"], r["event"]
     day = lambda iso: du._d(iso).strftime("%a %-d %b")
     if r["op"] == "remove":
-        text = f"Take off {day(e['date'])}, {e['start']}"
+        text = f"Take off {day(e['date'])}, {e['start']}. " + ("Looks like old training that isn't in your plan" if r.get("unsure") else "No longer in your plan")
     elif r["op"] == "add":
         text = f"Add to {day(s['date'])}"
     elif r["op"] == "move":
@@ -170,7 +193,7 @@ def shown(r: dict) -> dict:
     elif s and e and s["minutes"] and abs(e["minutes"] - s["minutes"]) >= SAME_LENGTH:
         text += f". Was {e['minutes']} min"
     return {"id": r["id"], "op": r["op"], "title": name_for(s) if s else e["title"], "sport": (s or e)["kind"], "text": text,
-            "start": r["start"] if r["op"] in ("move", "add") else "", "calendar": (e or {}).get("cal_name") or ""}
+            "ticked": not r.get("unsure"), "start": r["start"] if r["op"] in ("move", "add") else "", "calendar": (e or {}).get("cal_name") or ""}
 
 
 # ── What the app has added ───────────────────────────────────────────────────
@@ -242,15 +265,15 @@ def _local(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/London"))
 
 
-def _read(email: str, known: dict[str, dict], first: date, last: date) -> tuple[list[dict], list[dict], dict]:
-    """The app's events as they are now, the ones that have been deleted, and when they're
-    busy. Raises if a calendar can't be read: "couldn't look" isn't "it's gone"."""
+def _read(email: str, known: dict[str, dict], first: date, last: date) -> tuple[list[dict], list[dict], dict, list[dict]]:
+    """The app's events as they are now, the ones that have been deleted, when they're busy,
+    and training on their own calendar that nobody noted. Raises if a calendar can't be read: "couldn't look" isn't "it's gone"."""
     import calendar_store
     from zoneinfo import ZoneInfo
     edge = lambda d: datetime(d.year, d.month, d.day, tzinfo=ZoneInfo("Europe/London")).isoformat()
     params = {"timeMin": edge(first), "timeMax": edge(last + timedelta(days=1)), "singleEvents": "true", "maxResults": 2500,
-              "fields": "items(id,summary,start,end,transparency)"}
-    events, busy, seen = [], {}, set()
+              "fields": "items(id,summary,start,end,transparency,recurringEventId,attendees(email),organizer(self))"}
+    events, busy, seen, loose = [], {}, set(), []
     for cal in sorted({"primary", *(e["cal"] for e in known.values())}):
         for ev in calendar_store.call(email, "GET", calendar_store.events_path(cal), params=params).get("items", []):
             seen.add(ev["id"])
@@ -262,8 +285,11 @@ def _read(email: str, known: dict[str, dict], first: date, last: date) -> tuple[
                 busy.setdefault(day, []).append((ev["id"], a.hour * 60 + a.minute, a.hour * 60 + a.minute + minutes))
             if ev["id"] in known:
                 events.append({**known[ev["id"]], "id": ev["id"], "title": ev.get("summary") or "Training", "date": day, "start": f"{a:%H:%M}", "minutes": minutes})
+            elif cal == "primary" and (ev.get("organizer") or {}).get("self") and not ev.get("attendees") and not ev.get("recurringEventId") \
+                    and (kind := looks_like_training(ev.get("summary") or "")):
+                loose.append({**_entry(kind, day, "", cal, ""), "id": ev["id"], "title": ev["summary"], "start": f"{a:%H:%M}", "minutes": minutes})
     events.sort(key=lambda e: (e["date"], e["start"]))
-    return events, [e for i, e in known.items() if i not in seen], busy
+    return events, [e for i, e in known.items() if i not in seen], busy, loose
 
 
 def _plan_rows(day: dict) -> tuple[list[dict], set[str]]:
@@ -278,20 +304,29 @@ def _plan_rows(day: dict) -> tuple[list[dict], set[str]]:
     return todo, done
 
 
+def _garmin_ended() -> bool:
+    """A Garmin plan that has finished or been quit. One that couldn't be read hasn't: its
+    sessions are missing here, not cancelled."""
+    import plan_store
+    plan = plan_store.load()
+    return bool(plan.get("plan_id")) and not plan.get("active")
+
+
 def _work_out(email: str) -> list[dict]:
     import season_data
     now = season_data.now_local()
     known = _known(email)
     first = arrange.monday_of(now.date())
     ahead = {i: e for i, e in known["events"].items() if e["date"] >= first.isoformat()}
-    if not ahead:
+    events, gone, busy, loose = _read(email, ahead, first, first + timedelta(days=13))
+    if not events and not loose:
         return []
     day = season_data.get_today()
-    if not day["has_plan"]:  # a Garmin plan that couldn't be read isn't a cancelled one
-        ahead = {i: e for i, e in ahead.items() if not e["session"].startswith("garmin-")}
+    if not day["has_plan"] and not _garmin_ended():
+        loose = []
+        events = [e for e in events if not e["session"].startswith("garmin-")]
     todo, done = _plan_rows(day)
-    events, gone, busy = _read(email, ahead, first, first + timedelta(days=13))
-    return changes(now, events, todo, done, gone, busy, known["skip"])
+    return changes(now, events, todo, done, gone, busy, known["skip"], [e for e in loose if e["id"] not in known["events"]])
 
 
 def pending(email: str) -> dict[str, Any]:

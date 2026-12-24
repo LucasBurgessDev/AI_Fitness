@@ -23,11 +23,11 @@ def se(day, kind, title, minutes, sid=None):
     return {"id": sid or f"app-{day}-{kind}", "date": day, "kind": kind, "title": title, "minutes": minutes, "how": "Gently."}
 
 
-def diff(events, sessions, done=(), gone=(), busy=None, skip=(), now=NOW):
+def diff(events, sessions, done=(), gone=(), busy=None, skip=(), now=NOW, loose=()):
     busy = busy or {}
     for e in events:
         busy.setdefault(e["date"], []).append((e["id"], cy._mins(e["start"]), cy._mins(e["start"]) + e["minutes"]))
-    return cy.changes(now, events, sessions, set(done), list(gone), busy, list(skip))
+    return cy.changes(now, events, sessions, set(done), list(gone), busy, list(skip), list(loose))
 
 
 RUN_EV = ev("r", "2026-12-29", "17:30", "Easy run, 30 min", 30, "run")
@@ -169,7 +169,49 @@ def test_only_events_the_app_added_are_ever_removed(app):
     assert season_store.load()["calendar"]["events"] == {}
 
 
-def test_a_garmin_plan_that_could_not_be_read_cancels_nothing(app):
+def test_what_a_finished_garmin_plan_left_behind_goes(app, monkeypatch):
+    import plan_store
+    monkeypatch.setattr(plan_store, "load", lambda: {"active": False, "plan_id": "garmin-1", "sessions": []})
+    season_store._cache["calendar"]["events"]["r"]["session"] = "garmin-1-2026-12-29"
+    app.day.update(has_plan=False)
+    app.day["next_week"]["days"][2]["items"] = []
+    row, = cy.pending(ME)["rows"]
+    assert row["op"] == "remove" and row["ticked"]
+
+
+def test_old_training_nobody_noted_is_offered_unticked(app):
+    mine = {"organizer": {"self": True}}
+    app.items += [{**item("old", "2026-12-28", "09:00", "10:30", "Steady ride"), **mine}, {**item("w", "2026-12-28", "19:00", "20:00", "Easy run with Sam"), **mine, "attendees": [{"email": "s@example.com"}]},
+                  {**item("club", "2026-12-29", "19:00", "20:00", "Long run"), **mine, "recurringEventId": "x"}, item("shared", "2026-12-29", "09:00", "10:00", "Easy run")]
+    rows = {r["title"]: r for r in cy.pending(ME)["rows"]}
+    assert set(rows) == {"Easy run, 30 min", "Steady ride"} and not rows["Steady ride"]["ticked"]
+    cy.apply(ME, {rows["Easy run, 30 min"]["id"]: ""}, [rows["Steady ride"]["id"]])
+    assert not any(c[0] == "DELETE" for c in app.calls)
+    assert "Steady ride" not in {r["title"] for r in cy.pending(ME)["rows"]}  # left once, left for good
+
+
+def test_old_training_can_be_taken_off(app):
+    app.items.append({**item("old", "2026-12-28", "09:00", "10:30", "Z2 Endurance Ride, 90 min"), "organizer": {"self": True}})
+    row = next(r for r in cy.pending(ME)["rows"] if not r["ticked"])
+    assert cy.apply(ME, {row["id"]: ""}, [])["changed"] == 1 and app.calls[-1][:2] == ("DELETE", "old")
+
+
+def test_an_unnoted_event_that_matches_the_plan_is_left_and_not_doubled():
+    mine = ev("m", "2026-12-29", "08:00", "Easy run", 30, "run")
+    two = [ev("b", "2026-12-30", "17:30", "Easy ride, 50 min", 50, "ride"), ev("s", "2026-12-31", "17:30", "Strength, 20 min", 20, "strength")]
+    plan = [RUN, se("2026-12-31", "ride", "Easy ride", 50), se("2026-12-31", "strength", "Strength, 20 min", 20)]
+    assert [r["op"] for r in diff(two, plan, loose=[mine])] == ["move"]
+    assert [r["event"]["id"] for r in diff([RUN_EV], [RUN], loose=[mine])] == ["m"]  # a double
+
+
+@pytest.mark.parametrize("title,kind", [("Z2 Endurance Ride — 2hr", "ride"), ("Steady ride", "ride"), ("Zwift cycling session", "ride"), ("Ride to the airport", None), ("Run errands", None), ("Training course", None)])
+def test_what_looks_like_training(title, kind):
+    assert cy.looks_like_training(title) == kind
+
+
+def test_a_garmin_plan_that_could_not_be_read_cancels_nothing(app, monkeypatch):
+    import plan_store
+    monkeypatch.setattr(plan_store, "load", lambda: {"active": True, "plan_id": "garmin-1", "sessions": []})
     season_store._cache["calendar"]["events"]["r"]["session"] = "garmin-1-2026-12-29"
     app.day["next_week"]["days"][2]["items"] = []
     app.day["has_plan"] = False

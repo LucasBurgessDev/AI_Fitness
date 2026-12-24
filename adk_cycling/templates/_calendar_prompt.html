@@ -31,7 +31,7 @@
       if (!rows.length) { box.hidden = true; box.replaceChildren(); onDone && onDone(false); return; }
       const list = make('ul'), said = make('p', '', {role: 'status'}), go = make('div', '', {className: 'calp-go'});
       const lines = rows.map(r => {
-        const li = make('li'), label = make('label'), on = make('input', '', {type: 'checkbox', checked: true}), words = make('span', r.title);
+        const li = make('li'), label = make('label'), on = make('input', '', {type: 'checkbox', checked: r.ticked}), words = make('span', r.title);
         words.append(make('small', r.text + (r.calendar ? ` (${r.calendar})` : '')));
         label.append(on, words); li.append(label);
         const at = r.start ? make('input', '', {type: 'time', value: r.start, required: true}) : null;
@@ -62,9 +62,10 @@
           onDone && onDone(accept);
         } catch (e) { said.className = 'calp-err'; said.textContent = e.message; no.disabled = false; count(); }
       };
+      count();
       yes.onclick = () => answer(true); no.onclick = () => answer(false);
       go.append(yes, no);
-      box.replaceChildren(make('h2', 'Your plan has changed. Update your calendar?'), make('p', rows.some(r => r.start) ? 'Untick anything to leave as it is. You can change the times.' : 'Untick anything to leave as it is.'), list, said, go);
+      box.replaceChildren(make('h2', 'Your plan has changed. Update your calendar?'), make('p', rows.some(r => r.start) ? 'Only ticked ones change. You can edit the times.' : 'Only ticked ones change.'), list, said, go);
       box.className = 'calp'; box.hidden = false;
     }
     // Leaves the box alone while they're part way through answering.
