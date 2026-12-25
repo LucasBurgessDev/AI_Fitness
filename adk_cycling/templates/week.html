@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Plan your week · Health Coach{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}{% include "_calendar_prompt.html" %}
+<style>
+  .which { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; margin-bottom: 1rem; } .which button, .ride { min-height: 44px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: 500 0.88rem 'Inter', sans-serif; cursor: pointer; }
+  .which [aria-pressed=true], .ride[aria-pressed=true] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  :is(.which button, .ride, .plans, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .d { padding: 0.9rem 0; border-top: 1px solid var(--border); } .d:first-of-type { border-top: 0; padding-top: 0; }
+  .d h3 { font-size: 0.95rem; font-weight: 600; margin-bottom: 0.5rem; } .d h3 span { color: var(--text-muted); font-weight: 400; font-size: 0.85rem; }
+  .set { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; } .plans { min-height: 44px; min-width: 0; width: 100%; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0 0.6rem; font: 0.88rem 'Inter', sans-serif; }
+  .plans.on { border-color: var(--accent); }
+  .t { display: flex; justify-content: space-between; gap: 0.8rem; font-size: 0.88rem; margin-top: 0.55rem; } .t small { display: block; color: var(--text-muted); font-size: 0.79rem; line-height: 1.4; margin-left: 1.05rem; } .t .num { white-space: nowrap; }
+  #days.busy .t, #days.busy .none { opacity: 0.4; } .none { margin-top: 0.55rem; }
+  .warn { color: var(--amber); font-size: 0.86rem; line-height: 1.45; margin-bottom: 0.5rem; }
+  .tell textarea { width: 100%; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem; font: 1rem/1.45 'Inter', sans-serif; resize: vertical; margin: 0.6rem 0; }
+  .save .btn { width: 100%; min-height: 48px; } .arr { display: flex; gap: 0.7rem; align-items: center; min-height: 44px; font-size: 0.9rem; cursor: pointer; } .arr input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+</style>{% endblock %}
+{% block content %}<main class="page"><div class="page-head"><h1>Plan your week</h1><p class="sub">Say what's on, and your training fits around it.</p></div>
+  <div class="which" role="group" aria-label="Which week"><button data-w="this">This week</button><button data-w="next">Next week</button></div>
+  <div id="root" class="sub">Loading your week…</div><section class="calp" id="cal" aria-label="Calendar" hidden></section></main>{% endblock %}
+{% block page_script %}
+<script>
+  // `was` is the week as saved and `now` what's picked. Training is redrawn by the server as they pick.
+  const asked = new URLSearchParams(location.search).get('week');
+  let which = ['this', 'next'].includes(asked) ? asked : [0, 5, 6].includes(new Date().getDay()) ? 'next' : 'this', was, now, W, turn = 0, timer, loading = false;
+  const kind = d => d.event?.kind || '';
+  function changes() {
+    const out = [];
+    if (now.reset) out.push({action: 'reset', date: was[0].date});
+    now.days.forEach((d, i) => {
+      if (d.commute !== was[i].commute) out.push({action: d.commute ? 'commute' : 'no_commute', date: d.date});
+      if (d.kind !== kind(was[i])) out.push({action: 'event', date: d.date, event: d.kind || 'none'});
+    });
+    return out;
+  }
+  const ask = (extra = {}) => api('/api/week', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({week: which, changes: changes(), ...extra})});
+  const training = d => (d.race ? `<div class="t s-brick"><div><span class="dot"></span>${esc(d.race)}</div><span>Race</span></div>` : '')
+    + d.sessions.map(s => `<div class="t s-${s.sport}"><div><span class="dot"></span>${esc(s.title)}${s.note ? `<small>${esc(s.note)}</small>` : ''}</div><span class="num">${s.minutes && !/ min/.test(s.title) ? s.minutes + ' min' : ''}</span></div>`).join('') || `<p class="sub none">No training</p>`;
+  function draw() {
+    const n = changes().length;
+    $('root').className = '';
+    $('root').innerHTML = `${W.injuries.map(i => `<section class="card"><div class="row"><div>${esc(i.name)}, ${i.pain}/10<small>${esc(i.effect)}</small></div><a class="link" href="/injuries">Details</a></div></section>`).join('')}
+      <section class="card" id="days"><h2>${day(W.monday, {day: 'numeric', month: 'long'})} to ${day(W.end, {day: 'numeric', month: 'long'})}</h2>
+        ${W.days.map((d, i) => { const p = now.days[i], own = p.kind && p.kind === kind(was[i]) ? was[i].event.label : ''; return `<div class="d"><h3>${day(d.date, {weekday: 'long'})} <span>${day(d.date, {day: 'numeric', month: 'short'})}${d.bank_holiday ? ', bank holiday' : ''}${d.weather ? ` <span role="img" aria-label="${esc(d.weather.text)}" title="${esc(d.weather.text)}">${d.weather.icon}</span>` : ''}</span></h3>
+          <div class="set"><button class="ride" data-ride="${i}" aria-pressed="${p.commute}" aria-label="Cycling to work on ${day(d.date, {weekday: 'long'})}">🚲 ${p.commute ? 'Riding to work' : 'Ride to work?'}</button>
+            <select class="plans${p.kind ? ' on' : ''}" data-plan="${i}" aria-label="Plans on ${day(d.date, {weekday: 'long'})}"><option value="">Nothing on</option>${Object.entries(W.events).map(([k, l]) => `<option value="${k}" ${k === p.kind ? 'selected' : ''}>${esc(k === p.kind && own ? own : k === 'other' ? 'Something else' : l)}</option>`).join('')}</select></div>
+          ${training(d)}</div>`; }).join('')}</section>
+      ${W.arranged || now.reset ? `<section class="card"><label class="arr"><input type="checkbox" id="reset" ${now.reset ? 'checked' : ''}><span>Let the app plan the training afresh</span></label><p class="sub">You've moved sessions around in this week, so they stay where you put them unless you tick this.</p></section>` : ''}
+      ${W.warnings.map(w => `<p class="warn">${esc(w)}</p>`).join('')}
+      <div class="save"><button class="btn" id="save">${n ? 'Save my week' : W.planned ? 'Planned ✓' : 'Looks right'}</button><p class="err" id="said" role="alert" hidden></p></div>
+      <section class="card tell" style="margin-top:1.2rem"><h2>Or just say it</h2><p class="sub">Your coach sorts out the days and shows you the week before anything changes.</p>
+        <textarea id="words" rows="3" maxlength="600" aria-label="What's on" placeholder="Riding in Tuesday and Thursday, out for dinner Friday, and I'd like the long ride on Sunday"></textarea><button class="btn-quiet" id="tell" style="min-height:44px">Tell your coach</button></section>`;
+    document.querySelectorAll('[data-ride]').forEach(b => b.onclick = () => { const d = now.days[b.dataset.ride]; d.commute = !d.commute; picked(`[data-ride="${b.dataset.ride}"]`); });
+    document.querySelectorAll('[data-plan]').forEach(s => s.onchange = () => { const d = now.days[s.dataset.plan]; d.kind = s.value; if (s.value === 'away') d.commute = false; picked(`[data-plan="${s.dataset.plan}"]`); });
+    if ($('reset')) $('reset').onchange = e => { now.reset = e.target.checked; picked('#reset'); };
+    $('save').onclick = save;
+    $('save').disabled = loading || (!n && W.planned);
+    $('days').classList.toggle('busy', loading);
+    $('tell').onclick = () => {
+      const t = $('words').value.trim(); if (!t) { $('words').focus(); return; }
+      const text = `Planning the week of ${day(W.monday, {day: 'numeric', month: 'long'})}: ${t}`;
+      try { sessionStorage.setItem('cc-ask', text); location.href = '/chat?from=/training/week'; } catch (_) { location.href = '/chat?from=/training/week&ask=' + encodeURIComponent(text.slice(0, 300)); }
+    };
+  }
+  const say = t => { $('said').textContent = t; $('said').hidden = !t; };
+  function redraw(focus) { const words = $('words')?.value || '', typing = document.activeElement?.id === 'words'; draw(); $('words').value = words; const f = typing ? $('words') : focus && document.querySelector(focus); f?.focus({preventScroll: true}); }
+  function picked(focus) {
+    const mine = ++turn; loading = true; $('cal').hidden = true; redraw(focus);
+    clearTimeout(timer); timer = setTimeout(async () => {
+      try { const w = await ask(); if (mine !== turn) return; W = w; loading = false; redraw(focus); }
+      catch (e) { if (mine !== turn) return; loading = false; redraw(focus); say(e.message); }
+    }, 350);
+  }
+  function settle(w) { W = w; was = w.days; now = {days: w.days.map(d => ({date: d.date, commute: d.commute, kind: kind(d)})), reset: false}; loading = false; }
+  async function load() {
+    const mine = ++turn; clearTimeout(timer); now = {days: []}; was = [];
+    document.querySelectorAll('[data-w]').forEach(b => b.setAttribute('aria-pressed', b.dataset.w === which)); $('cal').hidden = true;
+    try { const w = await ask(); if (mine === turn) { settle(w); draw(); } } catch (e) { if (mine === turn) fail(e); }
+  }
+  async function save() {
+    const mine = ++turn; $('save').disabled = true; $('save').textContent = 'Saving…'; say('');
+    try {
+      const w = await ask({save: true, base: W.base}); if (mine !== turn) return;
+      settle(w); redraw(); $('save').textContent = 'Saved ✓';
+      if (which === 'next') { const rows = await CalendarPrompt.load('next').catch(() => []); if (mine === turn && rows.length) { CalendarPrompt.draw($('cal'), rows, () => {}, 'next'); $('cal').scrollIntoView({block: 'nearest', behavior: 'smooth'}); } }
+      else CalendarPrompt.show($('cal'));
+    } catch (e) { if (mine !== turn) return; redraw(); say(e.message); }
+  }
+  document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { which = b.dataset.w; load(); });
+  load();
+</script>
+{% endblock %}

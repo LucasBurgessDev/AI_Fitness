@@ -547,14 +547,17 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
         if days >= 3:
             recurring.append(area)
 
-    can_run = True
+    can_run, avoid = True, (body or {}).get("avoid") or []  # see injuries.py
     if (body or {}).get("ill"):
         verdict, headline = "rest", "You're ill, so rest today"
         advice, can_run = "Nothing you do today makes you fitter. Restart easy once you feel normal.", False
     elif worst and worst["pain"] >= 6:
         verdict, headline = "rest", f"Don't train on that {worst['area']}"
         advice, can_run = "Pain at this level needs rest, and a physio if it hasn't eased in a couple of days.", False
-    elif leg_pain >= 4:
+    elif "run" in avoid and "ride" in avoid:
+        verdict, headline, can_run = "rest", "Rest today", False
+        advice = "You're leaving out running and riding while your injury settles."
+    elif leg_pain >= 4 or "run" in avoid:
         verdict, headline, can_run = "swap", "No running today", False
         advice = "Swap to an easy ride if it's pain-free on the bike. Otherwise rest."
     elif score is None:
@@ -570,7 +573,7 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
         advice = f"{because}A walk, a stretch and an early night will do more for you than training."
     if recurring:
         advice += f" Your {' and '.join(sorted(recurring))} has come up at least 3 times this week. Worth seeing a physio."
-    return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run, "because": because.strip(),
+    return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run, "avoid": avoid, "because": because.strip(),
             "signals": signals, "synced_today": latest is not None}
 
 
@@ -608,6 +611,8 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
             continue
         elif not ready["can_run"] and kind == "strength":
             continue  # the routine is mostly legs
+        elif "ride" in ready.get("avoid", ()) and (kind in ("ride", "brick") or not ready["can_run"]):
+            continue
         elif not ready["can_run"] and kind in ("run", "brick"):
             s = {k: v for k, v in s.items() if k != "work"}
             title, _, how = SUGGESTIONS["ride"]

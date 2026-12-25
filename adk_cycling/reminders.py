@@ -4,7 +4,7 @@ Pure: `day` is season_data.get_next(), `log` what's been filled in today.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Optional
 
 GRACE_MIN = 20  # the scheduler runs every five minutes and can be late
@@ -71,4 +71,24 @@ def evening(day: dict[str, Any], log: dict[str, Any]) -> Message:
     return "Evening check-in 🌙", start + ask, "/checkin?t=evening"
 
 
-BUILD = {"morning_checkin": morning, "training_reminder": training, "evening_checkin": evening}
+def week_plan(day: dict[str, Any], log: dict[str, Any]) -> Message:
+    if day.get("week_planned"):
+        return None
+    riding = [f"{date.fromisoformat(d['date']):%A}" for d in day["next_week"]["days"] if any(i["state"] == "commute" for i in d["items"])]
+    ask = f"Cycling to work on {', '.join(riding[:-1])}{' and ' if riding[1:] else ''}{riding[-1]}?" if riding else "Cycling to work at all next week?"
+    return "Plan your week 🗓️", f"{ask} Add that and anything else that's on, and your training fits around it.", "/training/week"
+
+
+BUILD = {"morning_checkin": morning, "training_reminder": training, "evening_checkin": evening, "week_plan": week_plan}
+WEEK_PLAN_TIME = "18:00"
+
+
+def is_on(key: str, settings: dict[str, Any], now: datetime) -> bool:
+    """Planning the week is for Sundays, and on unless it's been switched off."""
+    if key == "week_plan":
+        return now.weekday() == 6 and settings.get("week_plan_enabled", True)
+    return bool(settings.get(f"{key}_enabled"))
+
+
+def time_of(key: str, settings: dict[str, Any]) -> Optional[str]:
+    return settings.get(f"{key}_time") or (WEEK_PLAN_TIME if key == "week_plan" else None)

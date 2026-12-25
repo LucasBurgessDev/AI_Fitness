@@ -9,6 +9,7 @@
   #ill { font-size: 0.82rem; }
   .pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
   .niggle { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .niggle .hurt { flex: 1; min-width: 0; align-self: center; font-size: 0.92rem; }
   .niggle select { flex: 1; min-width: 0; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.55rem; font-size: 1rem; font-family: inherit; }
 </style>
 <style>
@@ -337,21 +338,23 @@
 
   // ── Legs, pain and illness: these decide the day's training ──
   const LEGS = ['Wrecked', 'Heavy', 'Okay', 'Good', 'Springy'];
-  const AREAS = {{ body_areas | tojson }};
-  let legs = null, ill = false, niggles = [];
+  const AREAS = {{ body_areas | tojson }}, HURT = {{ injuries | tojson }};
+  // Injuries being tracked are always listed, at their last score. The rest are just for today.
+  const withInjuries = list => [...HURT.map(i => ({area: i.area, pain: i.pain, injury: i.id, name: i.name})), ...list.filter(n => !HURT.some(i => i.area === n.area))];
+  let legs = null, ill = false, niggles = withInjuries([]);
 
   function drawBody() {
     $('body-form').innerHTML = `
       <div class="picks" role="group" aria-labelledby="legs-l">${LEGS.map((l, i) => `<button class="pick" data-legs="${i + 1}" aria-pressed="${legs === i + 1}">${l}</button>`).join('')}</div>
       ${niggles.map((n, i) => `<div class="niggle">
-        <select data-area="${i}" aria-label="Where it hurts">${AREAS.map(a => `<option ${a === n.area ? 'selected' : ''}>${a}</option>`).join('')}</select>
-        <select data-pain="${i}" aria-label="Pain out of 10">${[1,2,3,4,5,6,7,8,9,10].map(p => `<option value="${p}" ${p === n.pain ? 'selected' : ''}>${p}/10</option>`).join('')}</select>
-        <button class="btn-quiet" data-del="${i}" aria-label="Remove">✕</button></div>`).join('')}
+        ${n.injury ? `<span class="hurt">${esc(n.name)}</span>` : `<select data-area="${i}" aria-label="Where it hurts">${AREAS.map(a => `<option ${a === n.area ? 'selected' : ''}>${a}</option>`).join('')}</select>`}
+        <select data-pain="${i}" aria-label="${n.injury ? esc(n.name) + ', pain' : 'Pain'} out of 10">${[...(n.injury ? [0] : []),1,2,3,4,5,6,7,8,9,10].map(p => `<option value="${p}" ${p === n.pain ? 'selected' : ''}>${p}/10</option>`).join('')}</select>
+        ${n.injury ? '' : `<button class="btn-quiet" data-del="${i}" aria-label="Remove">✕</button>`}</div>`).join('')}
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap"><button class="btn-quiet" id="add-n">Something hurts</button>
         <button class="btn-quiet pick" style="flex:0 1 auto;min-height:0" id="ill" aria-pressed="${ill}">I'm ill</button></div>`;
     document.querySelectorAll('[data-legs]').forEach(b => b.onclick = () => { legs = +b.dataset.legs; drawBody(); });
     document.querySelectorAll('[data-area]').forEach(s => s.onchange = () => { niggles[s.dataset.area].area = s.value; });
-    document.querySelectorAll('[data-pain]').forEach(s => s.onchange = () => { niggles[s.dataset.pain].pain = +s.value; });
+    document.querySelectorAll('[data-pain]').forEach(s => s.onchange = () => { Object.assign(niggles[s.dataset.pain], {pain: +s.value, touched: true}); });
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { niggles.splice(b.dataset.del, 1); drawBody(); });
     $('add-n').onclick = () => { niggles.push({area: 'calf', pain: 3}); drawBody(); };
     $('ill').onclick = () => { ill = !ill; drawBody(); };
@@ -362,8 +365,9 @@
     const box = $('day-result');
     box.innerHTML = '<p class="sub">Working out your day…</p>';
     try {
-      const D = await api('/api/today'), b = D.body;
-      const pain = b ? b.niggles.map(n => `${n.area} ${n.pain}/10`).join(', ') : '';
+      const D = await api('/api/today'), b = D.body?.legs ? D.body : null;
+      const pain = [...D.injuries.map(i => `${i.name} ${i.pain}/10`), ...(b ? b.niggles.filter(n => !D.injuries.some(i => i.area === n.area)).map(n => `${n.area} ${n.pain}/10`) : [])].join(', ');
+      HURT.splice(0, HURT.length, ...D.injuries); if (!b) niggles = withInjuries([]);
       box.innerHTML = `${verdictCard(D.readiness)}
         <section class="card"><h2>Training today</h2>${sessionRows(D)}</section>
         <section class="calp" id="cal-prompt" aria-label="Calendar" hidden></section>
@@ -372,7 +376,7 @@
           <button class="btn-quiet" id="edit-body">${b ? 'Change' : 'Add'}</button></div></section>`;
       CalendarPrompt.show($('cal-prompt'));
       $('edit-body').onclick = () => {
-        if (b) { legs = b.legs; ill = b.ill; niggles = b.niggles.map(n => ({...n})); }
+        if (b) { legs = b.legs; ill = b.ill; niggles = withInjuries(b.niggles.map(n => ({...n}))); }
         $('body-card').innerHTML = '<h2>How do your legs feel?</h2>';
         $('body-card').append($('body-form'));
         drawBody();
@@ -410,7 +414,7 @@
 
   async function submitMorning() {
     if (!mMood) { alert('Pick a mood first'); return; }
-    if (!legs && (ill || niggles.length)) { alert('Pick how your legs feel too, so this gets saved'); return; }
+    if (!legs && (ill || niggles.some(n => !n.injury || n.touched))) { alert('Pick how your legs feel too, so this gets saved'); return; }
     const btn = document.getElementById('m-submit');
     btn.disabled = true; btn.textContent = 'Submitting…';
     try {

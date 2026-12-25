@@ -68,6 +68,7 @@ async def show_card(name: str, detail: str = "") -> dict:
             week_review - last week: what went well and what slipped
             sleep_patterns - what goes with good and bad nights
             weather - the next five days
+            injuries - what's being tracked and how it's going
         detail: See above. Usually empty.
     """
     if name not in coach_cards.CARDS:
@@ -153,16 +154,32 @@ async def offer_food_log(what: str, calories: int, protein_g: int) -> dict:
     return await _card(OFFERED, coach_actions.offer_food, what, calories, protein_g)
 
 
-async def offer_sore_spot_log(area: str, pain: int) -> dict:
-    """Offer to log pain or soreness, so the app's plan and race ratings allow for it.
-    Ask how bad it is out of 10 first if they haven't said.
+async def offer_injury_log(area: str, pain: int = -1, side: str = "", what: str = "", note: str = "", started: str = "", avoid: str = "", status: str = "active") -> dict:
+    """Offer to track an injury or pain, update one, or mark it healed. It's kept until it
+    heals, and the plan works around it. One already being tracked for that place is
+    updated; otherwise it starts a new one. Ask how bad it is out of 10 if they haven't said.
+    Not for ordinary tired or stiff legs after training.
 
     Args:
         area: foot, ankle, achilles, calf, shin, knee, hamstring, quad, hip, glute, back,
             neck, shoulder or other.
-        pain: 1 to 10.
+        pain: 0 to 10 today. Needed for a new one; leave out if they only gave news.
+        side: left, right or both, if they said.
+        what: What it is in a few words, theirs or their physio's, e.g. "runner's knee". Always give it for other, e.g. "Wrist".
+        note: Today's news in a short sentence, e.g. "Hurt going downstairs" or "Physio gave me calf raises".
+        started: YYYY-MM-DD, if it began before today.
+        avoid: What they've been told or decided to leave out whatever the pain: run, ride or both. none clears it. Empty leaves it as it is.
+        status: active, healed, or remove for one logged by mistake.
     """
-    return await _card(OFFERED, coach_actions.offer_sore_spot, area, pain)
+    change = {"area": area, "pain": pain, "side": side, "what": what, "note": note, "started": started, "avoid": avoid, "status": status}
+    return await _card(OFFERED, lambda: coach_actions.offer_injury(**change))
+
+
+async def get_injuries() -> str:
+    """Every injury, current and healed: pain scores by date, notes, how long it's lasted and
+    what it's doing to the plan. Call it when they mention an injury, pain or a physio."""
+    import season_data
+    return await _read(season_data.get_injuries)
 
 
 async def get_week_review() -> str:
@@ -199,4 +216,4 @@ async def get_check_ins(days: int = 14) -> str:
 
 
 ALL = [show_chart, show_card, get_week_plan, offer_week_changes, offer_session_done, offer_food_log,
-       offer_sore_spot_log, get_week_review, get_sleep_patterns, get_check_ins]
+       offer_injury_log, get_injuries, get_week_review, get_sleep_patterns, get_check_ins]

@@ -309,7 +309,7 @@
   }
 
   const STEPS = {
-    query_garmin_data: 'Looking through your Garmin data', show_chart: 'Drawing your chart', show_card: 'Pulling that up', offer_calendar_event: 'Finding a slot', offer_week_changes: 'Rearranging your week', get_week_plan: 'Looking at your next two weeks', offer_session_change: 'Working out the change', offer_session_done: 'Finding the session', offer_food_log: 'Adding up the plate', offer_sore_spot_log: 'Noting that down',
+    query_garmin_data: 'Looking through your Garmin data', show_chart: 'Drawing your chart', show_card: 'Pulling that up', offer_calendar_event: 'Finding a slot', offer_week_changes: 'Rearranging your week', get_week_plan: 'Looking at your next two weeks', offer_session_change: 'Working out the change', offer_session_done: 'Finding the session', offer_food_log: 'Adding up the plate', offer_injury_log: 'Noting that down', get_injuries: 'Looking at your injuries',
     get_week_review: 'Looking back at your week', get_sleep_patterns: 'Looking for patterns in your sleep', get_check_ins: 'Reading your check-ins', get_recent_activities: 'Looking at your recent sessions', get_recent_stats: 'Reading your last few days',
     get_intraday_stats: "Checking today's numbers", get_training_load: 'Adding up your training', get_weekly_summary: 'Adding up your weeks', get_body_composition_trend: 'Checking your weight trend',
     list_calendar_events: 'Checking your calendar', delete_calendar_event: 'Removing it from your calendar',
@@ -460,17 +460,18 @@
     race: ['Will I be ready for my next race?', 'Show me the build-up to race day', 'What should I eat during a long race?', "What's holding me back most?"],
     food: ['How much have I got left to eat today?', 'Give me three easy high-protein dinners', "What should I eat around today's training?", 'How do my calories compare with what I burn?'],
     health: ['How have I been sleeping lately?', "What's affecting my sleep?", 'Is my resting heart rate improving?', 'Is my weight moving the right way?'],
+    injury: ['Something hurts', 'It feels better today', 'What can I still do while it heals?', "It's healed"],
     review: ['What went well last week?', 'Help me with my one change this week', 'How does my training compare with last month?', "How's my mood been?"],
   };
   const from = params.get('from') || '';
-  const area = /^\/(season|race)/.test(from) ? 'race' : /^\/(training|running|cycling|strength)/.test(from) ? 'training' : from.startsWith('/calories') ? 'food' : from.startsWith('/review') ? 'review' : /^\/(health|mind|skin)/.test(from) ? 'health' : from.startsWith('/checkin') ? 'checkin' : 'goals';
+  const area = /^\/(season|race)/.test(from) ? 'race' : /^\/(training|running|cycling|strength)/.test(from) ? 'training' : from.startsWith('/calories') ? 'food' : from.startsWith('/review') ? 'review' : from.startsWith('/injuries') ? 'injury' : /^\/(health|mind|skin)/.test(from) ? 'health' : from.startsWith('/checkin') ? 'checkin' : 'goals';
   function drawAsks(list) {
     const pic = el('button', 'ask', area === 'food' ? '📷 Check a meal' : '📷 Send a photo of a meal, kit or race info'); pic.onclick = () => $('file').click();
     $('asks').replaceChildren(...list.map(q => { const b = el('button', 'ask', q); b.onclick = () => send(q); return b; }), pic);
   }
   drawAsks(ASKS[area]);
   async function loadGlance() {
-    const res = await fetch('/api/chat/card/' + ({food: 'food', race: 'race', training: 'week', review: 'week_review', health: 'last_night'}[area] || 'today')); if (!res.ok) return;
+    const res = await fetch('/api/chat/card/' + ({food: 'food', race: 'race', training: 'week', review: 'week_review', health: 'last_night', injury: 'injuries'}[area] || 'today')); if (!res.ok) return;
     const box = el('section', 'cd'); box.innerHTML = cardHtml(await res.json()); $('glance').replaceChildren(box);
   }
 
@@ -540,6 +541,9 @@
   setButton();
   if (params.get('c')) load(params.get('c')); else if (desk) input.focus();
   if (!params.get('c') && params.get('ask')) { input.value = params.get('ask').slice(0, 300); fit(); setButton(); }  // filled in, never sent for them
+  // Written on the planning page, where they've already pressed send.
+  let handed = null; try { handed = sessionStorage.getItem('cc-ask'); sessionStorage.removeItem('cc-ask'); } catch (_) { /* storage blocked */ }
+  if (handed && !params.get('c')) send(handed);
   if (!params.get('c')) loadGlance().catch(() => {});
 </script>
 {% endblock %}

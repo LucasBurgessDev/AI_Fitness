@@ -14,6 +14,7 @@ from typing import Any
 
 import arrange
 import duathlon as du
+import injuries
 import race_ready
 import season_store
 
@@ -188,7 +189,13 @@ def _life(season: dict) -> dict[str, Any]:
     """What they've told us about their weeks. The usual commuting days are a setting."""
     import profile as profile_store
     kept = season.get("week") or {}
-    return {"commute_days": profile_store.load().get("commute_days") or [], "days": kept.get("days") or {}, "set": kept.get("set") or {}}
+    return {"commute_days": profile_store.load().get("commute_days") or [], "days": kept.get("days") or {}, "set": kept.get("set") or {},
+            "avoid": injuries.avoid(season.get("injuries") or [])}
+
+
+def _body_log(season: dict, today: date) -> dict:
+    """The daily body checks with tracked injuries carried through."""
+    return injuries.carried(season["body_log"], season.get("injuries") or [], today)
 
 
 def _outlook() -> tuple[dict, bool]:
@@ -206,8 +213,8 @@ def _week_inputs() -> dict[str, Any]:
     today = today_local()
     season = season_store.load()
     acts, stats = load_activities(56), load_stats()
-    log = season["body_log"]
-    return {"today": today, "season": season, "acts": acts, "stats": stats, "plan": _plan().get("sessions") or [], "life": _life(season),
+    log = _body_log(season, today)
+    return {"today": today, "log": log, "season": season, "acts": acts, "stats": stats, "plan": _plan().get("sessions") or [], "life": _life(season),
             "ready": du.readiness(stats, log.get(today.isoformat()), log, today)}
 
 
@@ -236,7 +243,9 @@ def get_today() -> dict[str, Any]:
         except Exception as exc:
             LOGGER.warning("Forecast skipped: %s", exc)
             outlook, trainer = {}, False
-    races, log, life, ready = x["season"]["races"], x["season"]["body_log"], x["life"], x["ready"]
+    races, log, life, ready = x["season"]["races"], x["log"], x["life"], x["ready"]
+    mine = x["season"].get("injuries") or []
+    to_plan = arrange.monday_of(today) + timedelta(days=7 * (today.weekday() == 6))  # on a Sunday it's next week
     acts, stats, sessions = x["acts"], x["stats"], x["plan"]
     this, after = arrange.build(today, sessions, acts, races, ready["can_run"], life, outlook)
     phase = this["phase"]
@@ -284,7 +293,9 @@ def get_today() -> dict[str, Any]:
         "next_race": {**race, "days": (date.fromisoformat(race["date"]) - today).days,
                       "rating": race_ready.rate(race, races, acts, stats, log, today)} if race else None,
         "season_opens_in": max((du.season_window(today)[0] - today).days, 0),
-        "body": log.get(iso),
+        "body": x["season"]["body_log"].get(iso),
+        "injuries": [injuries.summary(i, today) for i in injuries.active(mine)],
+        "week_planned": to_plan.isoformat() in (x["season"].get("planned") or []),
         "body_areas": du.BODY_AREAS,
         "has_plan": bool(sessions),
     }
@@ -331,6 +342,8 @@ def get_week_plan() -> dict[str, Any]:
     return {"today": today.isoformat(), "readiness": {k: x["ready"][k] for k in ("verdict", "headline", "can_run")},
             "done_this_week": [{"date": str(a["date"])[:10], "title": a["title"], "sport": du.sport(a["activity_type"]), "minutes": round((a.get("duration_s") or 0) / 60),
                                 **({"commute": True} if a.get("activity_id") in work else {})} for a in x["acts"] if str(a["date"])[:10] >= monday],
+            "injuries": [{k: s[k] for k in ("name", "pain", "rated_days_ago", "effect")} for i in injuries.active(x["season"].get("injuries") or [])
+                         for s in [injuries.summary(i, today)]],
             "longest_safe_run_min": arrange.run_cap(x["acts"], today), "indoor_trainer": trainer,
             "usual_commute_days": [["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"][i] for i in life["commute_days"] if i < 5],
             "weeks_they_arranged": [w["monday"] for w in weeks if w["arranged"]], "days": days}
@@ -355,12 +368,80 @@ def save_week(changes: list[dict], base: str) -> None:
     old_plan = plan_store.load() if new["plan"] != new["plan_was"] else None
     if old_plan:
         plan_store.save({**old_plan, "sessions": new["plan"]})
+    # Telling the coach about next week on a Sunday is planning it, as much as using the page.
+    monday = (arrange.monday_of(today_local()) + timedelta(days=7)).isoformat()
+    planned = today_local().weekday() == 6 and any(c.get("action") in ("commute", "no_commute", "event") and str(c.get("date")) >= monday for c in changes)
+
+    def mutate(data: dict) -> None:
+        data["week"] = {k: new["life"][k] for k in ("days", "set")}
+        if planned:
+            _note_planned(data, monday)
     try:
-        season_store.update(lambda data: data.update(week={k: new["life"][k] for k in ("days", "set")}))
+        season_store.update(mutate)
     except Exception:
         if old_plan:  # both or neither
             plan_store.save(old_plan)
         raise
+
+
+def _note_planned(data: dict, monday: str) -> None:
+    data["planned"] = [*(m for m in data.get("planned") or [] if m != monday), monday][-8:]
+
+
+def get_week_setup(which: str, changes: list[dict]) -> dict[str, Any]:
+    """One week for the planning page: what's on each day and the training that fits
+    around it, as it would be with `changes`. Saves nothing."""
+    x = _week_inputs()
+    today, plan, acts, races = x["today"], x["plan"], x["acts"], x["season"]["races"]
+    can_run = x["ready"]["can_run"]
+    outlook, trainer = _outlook()
+    was = arrange.build(today, plan, acts, races, can_run, x["life"], outlook)
+    base = arrange.fingerprint(arrange.upcoming(today, plan, was), x["life"])
+    new = arrange.propose(today, plan, acts, races, can_run, x["life"], changes, outlook) if changes else {
+        "life": x["life"], "weeks": was, "sessions": arrange.upcoming(today, plan, was), "warnings": []}
+    week, life = new["weeks"][which == "next"], new["life"]
+    monday = date.fromisoformat(week["monday"])
+    shown = arrange.with_weather(new["sessions"], outlook, today, trainer)
+    days = []
+    for d in (monday + timedelta(days=i) for i in range(7)):
+        if d < today:
+            continue
+        iso, w = d.isoformat(), outlook.get(d.isoformat())
+        days.append({"date": iso, "commute": arrange.commutes(d, life), "event": arrange.event(d, life), "bank_holiday": d in arrange.bank_holidays(d.year),
+                     "race": next((r["name"] for r in races if r["date"] == iso), None), "weather": {"icon": w["icon"], "text": w["text"], "state": w["state"]} if w else None,
+                     "sessions": [{"title": s["title"], "sport": arrange.kind_of(s), "minutes": arrange.mins_of(s) or None, "note": s.get("note") or ""}
+                                  for s in shown if s["date"] == iso]})
+    return {"which": which, "monday": week["monday"], "end": (monday + timedelta(days=6)).isoformat(), "days": days, "base": base,
+            "warnings": new["warnings"], "arranged": week["arranged"], "planned": week["monday"] in (x["season"].get("planned") or []), "events": arrange.EVENTS,
+            "injuries": [injuries.summary(i, today) for i in injuries.active(x["season"].get("injuries") or [])]}
+
+
+def save_week_setup(which: str, changes: list[dict], base: str) -> None:
+    if changes:
+        save_week(changes, base)
+    monday = arrange.monday_of(today_local()) + timedelta(days=7 * (which == "next"))
+    season_store.update(lambda data: _note_planned(data, monday.isoformat()))
+
+
+def get_injuries() -> dict[str, Any]:
+    today = today_local()
+    rows = [injuries.summary(i, today) for i in season_store.load().get("injuries") or []]
+    return {"today": today.isoformat(), "active": sorted((r for r in rows if not r["healed"]), key=lambda r: -r["pain"]),
+            "healed": sorted((r for r in rows if r["healed"]), key=lambda r: r["healed"], reverse=True)}
+
+
+def save_injury(change: dict[str, Any]) -> dict[str, Any]:
+    """Make one update from the coach. Returns the injury and what's left out of training."""
+    today, out = today_local(), {}
+
+    def mutate(data: dict) -> None:
+        data["injuries"], found, _ = injuries.change(data.get("injuries") or [], change, today)
+        entry = data["body_log"].get(today.isoformat())
+        if entry and (change.get("status") or "active") != "active":  # this morning's score is out of date too
+            entry["niggles"] = [n for n in entry.get("niggles") or [] if n["area"] != found["area"]]
+        out.update(injury=found, avoid=injuries.avoid(data["injuries"]))
+    season_store.update(mutate)
+    return out
 
 
 def _logged(today: date) -> dict[str, bool]:
@@ -431,6 +512,7 @@ def get_insights(email: str) -> dict[str, Any]:
 def get_season() -> dict[str, Any]:
     today = today_local()
     season = season_store.load()
+    body_log = _body_log(season, today)
     races = sorted(season["races"], key=lambda r: r["date"])
     acts, stats = load_activities(84), load_stats()
     window = du.season_window(today)
@@ -444,7 +526,7 @@ def get_season() -> dict[str, Any]:
         item = {**r, "days": (rd - today).days, "legs": du.race_legs(r)}
         if rd >= today:
             item["estimate"] = du.estimate(r, run_ref, bike_ref)
-            item["rating"] = race_ready.rate(r, races, acts, stats, season["body_log"], today)
+            item["rating"] = race_ready.rate(r, races, acts, stats, body_log, today)
             item["bricks"] = sum(1 for b in du.find_bricks(acts) if (today - du._d(b["date"])).days <= 56)
             item["plan"] = race_ready.day_plan(r, item["estimate"], _weight_kg(stats))
         if rd <= today:

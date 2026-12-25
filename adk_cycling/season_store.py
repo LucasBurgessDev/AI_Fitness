@@ -28,6 +28,8 @@ _BODY_LOG_KEEP_DAYS = 400
 DEFAULTS: dict[str, Any] = {
     "races": [],     # see app.py's _clean_race for the shape
     "week": {},      # {"days": {date: {"commute", "event"}}, "set": {monday: [sessions]}}, see arrange.py
+    "injuries": [],  # see injuries.py
+    "planned": [],   # Mondays of the weeks they've planned, so the Sunday reminder can stay quiet
     "body_log": {},  # {"YYYY-MM-DD": {"legs", "ill", "niggles": [{"area", "pain"}], "note"}}
 }
 

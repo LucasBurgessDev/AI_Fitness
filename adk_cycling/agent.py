@@ -605,7 +605,7 @@ def get_daily_readiness() -> str:
     """
     import season_data
     d = season_data.get_today()
-    keep = ("date", "readiness", "sessions", "extras", "done", "week", "fuel", "weight", "basics", "next_race", "body")
+    keep = ("date", "readiness", "sessions", "extras", "done", "week", "fuel", "weight", "basics", "next_race", "body", "injuries")
     return json.dumps({"stage": d["phase"]["label"], **{k: d[k] for k in keep}}, default=str)
 
 
