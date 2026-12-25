@@ -577,6 +577,8 @@ async def settings_post(request: Request):
             "training_reminder_time": form.get("training_reminder_time", "17:00"),
             "evening_checkin_enabled": form.get("evening_checkin_enabled") == "true",
             "evening_checkin_time": form.get("evening_checkin_time", "21:00"),
+            "week_plan_enabled": form.get("week_plan_enabled") == "true",
+            "week_plan_time": form.get("week_plan_time", "18:00"),
             "weekly_digest_enabled": form.get("weekly_digest_enabled") == "true",
             "weekly_digest_time": form.get("weekly_digest_time", "19:00"),
             "skin_check_enabled": form.get("skin_check_enabled") == "true",
@@ -636,9 +638,13 @@ async def checkin_page(request: Request):
     session = _get_session(request)
     if not session:
         return RedirectResponse("/login")
+    import asyncio
     import duathlon
+    import season_data
+    hurt = (await asyncio.to_thread(season_data.get_injuries))["active"]
     return templates.TemplateResponse(
-        request, "checkin.html", {"email": session["email"], "body_areas": duathlon.BODY_AREAS},
+        request, "checkin.html", {"email": session["email"], "body_areas": duathlon.BODY_AREAS,
+                                  "injuries": [{k: i[k] for k in ("id", "name", "area", "pain")} for i in hurt]},
     )
 
 
@@ -690,6 +696,16 @@ async def plan_page():
 @app.get("/training", response_class=HTMLResponse)
 async def training_page(request: Request):
     return _season_page(request, "training.html")
+
+
+@app.get("/training/week", response_class=HTMLResponse)
+async def week_page(request: Request):
+    return _season_page(request, "week.html")
+
+
+@app.get("/injuries", response_class=HTMLResponse)
+async def injuries_page(request: Request):
+    return _season_page(request, "injuries.html")
 
 
 @app.get("/training/progress", response_class=HTMLResponse)
@@ -799,6 +815,50 @@ async def api_next(request: Request):
     return await _season_json("get_next", _require_session(request)["email"])
 
 
+@app.get("/api/injuries")
+async def api_injuries(request: Request):
+    _require_session(request)
+    return await _season_json("get_injuries")
+
+
+@app.post("/api/week")
+async def api_week(request: Request):
+    """The planning page: a week as it would be with these changes. With save, make them
+    and note the week as planned."""
+    session = _require_session(request)
+    import asyncio
+    import season_data
+    body = await request.json()
+    which, changes = body.get("week"), body.get("changes") or []
+    if which not in ("this", "next") or not isinstance(changes, list) or len(changes) > 30 or any(
+            not isinstance(c, dict) or c.get("action") not in ("commute", "no_commute", "event", "reset") for c in changes):
+        raise HTTPException(status_code=400, detail="That didn't make sense. Reload the page and try again.")
+    changes = [{k: str(c[k])[:80] for k in ("action", "date", "event", "title") if c.get(k)} for c in changes]
+    if not body.get("save"):
+        try:
+            return JSONResponse(await asyncio.to_thread(season_data.get_week_setup, which, changes))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            LOGGER.exception("Week setup failed: %s", exc)
+            raise HTTPException(status_code=500, detail="Couldn't load your week. Try again in a minute.")
+    if session["email"] in _actions_running:
+        raise HTTPException(status_code=409, detail="Already on it. Give it a moment.")
+    _actions_running.add(session["email"])
+    try:
+        await asyncio.to_thread(season_data.save_week_setup, which, changes, str(body.get("base") or ""))
+        import garmin_send
+        await asyncio.to_thread(garmin_send.ask)
+        return JSONResponse(await asyncio.to_thread(season_data.get_week_setup, which, []))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        LOGGER.exception("Week save failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Couldn't save that. Try again.")
+    finally:
+        _actions_running.discard(session["email"])
+
+
 @app.get("/api/season")
 async def api_season(request: Request):
     _require_session(request)
@@ -877,20 +937,28 @@ async def api_body_check(request: Request):
     """Save today's body check. Submitting again replaces the day's entry."""
     _require_session(request)
     import duathlon
+    import injuries
     import season_data
     body = await request.json()
     try:
         legs = int(body["legs"])
-        niggles = [{"area": str(n["area"]), "pain": int(n["pain"])} for n in body.get("niggles") or []]
+        niggles = [{"area": str(n["area"]), "pain": int(n["pain"]), "injury": str(n.get("injury") or "")} for n in body.get("niggles") or []]
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Pick how your legs feel.")
     if not 1 <= legs <= 5 or any(
-        n["area"] not in duathlon.BODY_AREAS or not 1 <= n["pain"] <= 10 for n in niggles
+        n["area"] not in duathlon.BODY_AREAS or not (0 if n["injury"] else 1) <= n["pain"] <= 10 for n in niggles
     ):
         raise HTTPException(status_code=400, detail="Pain is 1 to 10 and needs a body area.")
-    entry = {"legs": legs, "ill": bool(body.get("ill")), "niggles": niggles, "note": str(body.get("note") or "")[:500]}
-    day = season_data.today_local().isoformat()
-    await _season_update(lambda d: d["body_log"].__setitem__(day, entry))
+    today = season_data.today_local()
+
+    def mutate(data: dict) -> None:
+        d_log = [{"area": n["area"], "pain": n["pain"]} for n in niggles if n["pain"]]
+        data["body_log"][today.isoformat()] = {"legs": legs, "ill": bool(body.get("ill")), "niggles": d_log, "note": str(body.get("note") or "")[:500]}
+        for n in niggles:  # a score for a tracked injury is its latest score
+            hurt = [i for i in injuries.active(data.get("injuries") or []) if (i["id"] == n["injury"] if n["injury"] else i["area"] == n["area"])]
+            if len(hurt) == 1:
+                injuries.read(hurt[0], n["pain"], "", today)
+    await _season_update(mutate)
     import asyncio
     import garmin_send
     await asyncio.to_thread(garmin_send.ask)  # sore legs change today's session
@@ -2723,7 +2791,7 @@ async def _check_plan_milestones(email: str, subs: list, private_key: str) -> in
 
 
 async def _send_daily_reminders(email: str, subs: list, private_key: str, reminders: dict, now) -> int:
-    """Check-ins, training and the Sunday review. Each is worded from today's data, stays
+    """Check-ins, training, and Sunday's planning and review. Each is worded from today's data, stays
     quiet if there's nothing left to do, and goes out once however many copies of the
     app are running."""
     import asyncio
@@ -2732,12 +2800,12 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
     import season_data
     import season_store
 
-    due = [k for k in rules.BUILD if reminders.get(f"{k}_enabled") and rules.due(now, reminders.get(f"{k}_time"))]
+    due = [k for k in rules.BUILD if rules.is_on(k, reminders, now) and rules.due(now, rules.time_of(k, reminders))]
     # Any the phone never confirmed go again, if there's still something to say. Not until
     # it has confirmed one, or an old copy of the app would be sent everything four times.
     kept = await asyncio.to_thread(season_store.load)
     pushes = kept.get("pushes") or {}
-    again = {k: n for k in rules.BUILD if reminders.get(f"{k}_enabled") and kept.get("push_confirms")
+    again = {k: n for k in rules.BUILD if rules.is_on(k, reminders, now) and kept.get("push_confirms")
              and (p := pushes.get(f"{now.date()}:{email}:{k}")) and (n := rules.next_try(now, p))}
     due = [k for k in due if f"{now.date()}:{email}:{k}" not in pushes] + list(again)
     messages: list = []
@@ -2749,7 +2817,8 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
             LOGGER.warning("Reminder data unavailable, sending plain ones: %s", exc)
             plain = {"morning_checkin": ("Morning check-in 🌅", "How are you feeling today?", "/checkin?t=morning"),
                      "training_reminder": ("Time to move", "Open the app to see today's plan.", "/training"),
-                     "evening_checkin": ("Evening check-in 🌙", "How did today go?", "/checkin?t=evening")}
+                     "evening_checkin": ("Evening check-in 🌙", "How did today go?", "/checkin?t=evening"),
+                     "week_plan": ("Plan your week 🗓️", "Cycling to work, dinners, late nights: add them and your training fits around it.", "/training/week")}
             messages = [(k, plain[k]) for k in due]
     if now.weekday() == 6 and reminders.get("weekly_digest_enabled") and rules.due(now, reminders.get("weekly_digest_time", "19:00")):
         try:

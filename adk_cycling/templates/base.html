@@ -323,7 +323,7 @@
   ('/checkin', 'checkin', 'Check-in', ['/checkin']),
   ('/training', 'training', 'Training', ['/training', '/season', '/race', '/running', '/cycling', '/strength']),
   ('/calories', 'food', 'Food', ['/calories']),
-  ('/health', 'health', 'Health', ['/health', '/mind', '/skin']),
+  ('/health', 'health', 'Health', ['/health', '/mind', '/skin', '/injuries']),
 ] %}
 {% set ns = namespace(tab='') %}
 {% for href, ic, label, under in tabs %}{% for u in under %}{% if path == u or path.startswith(u + '/') %}{% set ns.tab = href %}{% endif %}{% endfor %}{% endfor %}
@@ -354,6 +354,7 @@
   {% if ns.tab == '/training' %}
   <nav class="subnav" aria-label="Training">
     <a href="/training" class="{{ 'active' if path == '/training' else '' }}">This week</a>
+    <a href="/training/week" class="{{ 'active' if path == '/training/week' else '' }}">Plan</a>
     <a href="/season" class="{{ 'active' if path in ('/season', '/race') else '' }}">Races</a>
     <a href="/training/progress" class="{{ 'active' if path in progress else '' }}">Progress</a>
   </nav>
@@ -369,6 +370,7 @@
     <a href="/health" class="{{ 'active' if path == '/health' else '' }}">Body</a>
     <a href="/mind" class="{{ 'active' if path == '/mind' else '' }}">Mind</a>
     <a href="/skin" class="{{ 'active' if path.startswith('/skin') else '' }}">Skin</a>
+    <a href="/injuries" class="{{ 'active' if path == '/injuries' else '' }}">Injuries</a>
   </nav>
   {% endif %}
 

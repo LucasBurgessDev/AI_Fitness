@@ -48,6 +48,8 @@ DEFAULTS: dict[str, Any] = {
         "training_reminder_time": "17:00",
         "evening_checkin_enabled": False,
         "evening_checkin_time": "21:00",
+        "week_plan_enabled": True,  # Sundays
+        "week_plan_time": "18:00",
         "weekly_digest_enabled": False,
         "weekly_digest_time": "19:00",
         "skin_check_enabled": False,

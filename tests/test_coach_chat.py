@@ -35,7 +35,7 @@ def test_the_word_next_in_an_answer_is_left_alone():
 
 def test_offers_that_cannot_work_say_why(plan):
     for bad in (lambda: ca.offer_session_done("app-2026-12-25-run"), lambda: ca.offer_calendar("Run", "2026-12-26", "9 o'clock", 30),
-                lambda: ca.offer_sore_spot("elbow", 5), lambda: ca.offer_food("Air", 0, 0)):
+                lambda: ca.offer_injury(area="elbow", pain=5), lambda: ca.offer_injury(area="knee"), lambda: ca.offer_injury(area="hip", status="healed"), lambda: ca.offer_food("Air", 0, 0)):
         with pytest.raises(ValueError):
             bad()
 

@@ -236,6 +236,12 @@ def plan_week(monday: date, start: date, phase: str, kind: str, acts: list[dict]
     while out is None:  # not enough days: let the least important go
         want.pop()
         out = lay_out(want, outlook)
+    # Keeping a spare easy run isn't worth a long ride before or after work.
+    squeezed = lambda o: any(s["role"] == "long" and s["minutes"] > 90 and s["date"] not in days_off for s in o)
+    if squeezed(out) and want[-1]["role"] == "run":
+        fewer = lay_out(want[:-1], outlook)
+        if fewer and not squeezed(fewer):
+            want, out = want[:-1], fewer
     ride = next((s for s in out if s["role"] == "long"), None)
     if ride:
         was = next(s["date"] for s in lay_out(want, {}) if s["role"] == "long")

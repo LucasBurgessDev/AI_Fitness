@@ -94,12 +94,20 @@ def offer_food(what: str, calories: int, protein_g: int) -> dict:
                   {"kcal": kcal, "protein_g": protein, "day": season_data.today_local().isoformat()})
 
 
-def offer_sore_spot(area: str, pain: int) -> dict:
-    area = area.lower().strip()
-    if area not in du.BODY_AREAS or not 1 <= int(pain) <= 10:
-        raise ValueError(f"pain is 1 to 10 and area is one of: {', '.join(du.BODY_AREAS)}")
-    return _offer("sore_spot", f"Log your sore {area}" if area != "other" else "Log a sore spot", f"{int(pain)} out of 10, today. Your plan and race ratings take it into account.",
-                  "Log it", {"area": area, "pain": int(pain)})
+def offer_injury(**change: Any) -> dict:
+    """Start tracking an injury, update one, or close it."""
+    import injuries
+    import season_data
+    import season_store
+    before = season_store.load().get("injuries") or []
+    _, i, new = injuries.change(before, change, season_data.today_local())
+    who, do = injuries.name(i), change.get("status") or "active"
+    if do == "remove":
+        return _offer("injury", f"Remove {who}", "Takes it out of your injuries altogether, history included.", "Remove it", change)
+    if do == "healed":
+        return _offer("injury", f"{who}: healed", f"After {(du._d(i['healed']) - du._d(i['started'])).days} days. Your plan goes back to normal, building running up gently.", "Mark as healed", change)
+    since = f" Started {_nice(i['started'])}." if change.get("started") else ""
+    return _offer("injury", f"{'Track' if new else 'Update'} {who}: {injuries.pain(i)} out of 10", f"{injuries.effect(i)}{since}", "Track it" if new else "Update it", change)
 
 
 def run(email: str, action: dict) -> str:
@@ -159,7 +167,17 @@ def run(email: str, action: dict) -> str:
         import season_data
         season_data.save_food(season_data.today_local().isoformat(), {"protein_g": a["protein_g"]}, add=True)
         return f"Added {a['protein_g']} g"
-    if kind == "sore_spot":
+    if kind == "injury":
+        import season_data
+        saved = season_data.save_injury(a)
+        import garmin_send
+        garmin_send.ask()
+        if a.get("status") == "remove":
+            return "Removed"
+        if a.get("status") == "healed":
+            return "Healed" + (". Something else is still keeping running out of your plan" if "run" in saved["avoid"] else "")
+        return "Saved" + (". Runs are out of your plan for now" if "run" in saved["avoid"] else "")
+    if kind == "sore_spot":  # offers from before injuries were tracked
         import season_data
         import season_store
         day = season_data.today_local().isoformat()

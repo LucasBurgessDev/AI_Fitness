@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Injuries · Health Coach{% endblock %}
+{% block page_style %}{% include "_season_shared.html" %}
+<style>
+  .hurt-top { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; } .hurt-top h2 { margin-bottom: 0.15rem; font-size: 1.1rem; }
+  .p-low { --p: var(--green); } .p-mid { --p: var(--amber); } .p-high { --p: var(--watts); }
+  .score { font-size: 1.6rem; font-weight: 700; line-height: 1.1; color: var(--p); white-space: nowrap; } .score small { font-size: 0.85rem; font-weight: 400; color: var(--text-muted); }
+  .scores { display: flex; align-items: flex-end; gap: 4px; height: 74px; margin: 1rem 0 0.3rem; } .scores i { flex: 1; max-width: 26px; border-radius: 3px 3px 0 0; background: var(--p); min-height: 3px; }
+  .ends { display: flex; justify-content: space-between; }
+  .does { margin-top: 0.8rem; line-height: 1.5; font-size: 0.93rem; }
+  .wide { display: block; text-align: center; text-decoration: none; min-height: 44px; line-height: 1.7; margin-top: 1rem; }
+  details summary { cursor: pointer; font-size: 0.88rem; margin-top: 0.8rem; min-height: 32px; }
+</style>{% endblock %}
+{% block content %}<main class="page"><div id="root" class="sub">Loading…</div></main>{% endblock %}
+{% block page_script %}
+<script>
+  const tone = p => p >= 6 ? 'p-high' : p >= 4 ? 'p-mid' : 'p-low', short = {day: 'numeric', month: 'short'};
+  const ago = n => n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`, days = n => `${n} day${n === 1 ? '' : 's'}`;
+  const TREND = {easing: 'Easing', worse: 'Getting worse', 'no change': 'No change'};
+  const tell = (text, label) => `<a class="btn-quiet wide" href="/chat?from=/injuries&ask=${encodeURIComponent(text)}">${label}</a>`;
+  const log = i => i.readings.slice().reverse().map(r => `<div class="row"><div>${day(r.date)}${r.note ? `<small>${esc(r.note)}</small>` : ''}</div><span class="num">${r.pain}/10</span></div>`).join('');
+  const chart = i => { const r = i.readings.slice(-20); return r.length < 2 ? '' : `<div class="scores" role="img" aria-label="Pain scores, oldest first: ${r.map(x => x.pain).join(', ')}">${r.map(x => `<i class="${tone(x.pain)}" style="height:${x.pain * 10}%"></i>`).join('')}</div><div class="ends sub"><span>${day(r[0].date, short)}</span><span>${day(r.at(-1).date, short)}</span></div>`; };
+  api('/api/injuries').then(D => {
+    $('root').className = '';
+    $('root').innerHTML = `<div class="page-head"><h1>Injuries</h1><p class="sub">Tell your coach when something hurts. It stays here until it heals, and your training works around it.</p></div>
+      ${D.active.map(i => `<section class="card ${tone(i.pain)}"><div class="hurt-top"><div><h2>${esc(i.name)}</h2><p class="sub">${i.what && i.area !== 'other' ? esc(i.what) + '. ' : ''}${i.days ? `${days(i.days)} so far` : 'Started today'}${i.trend ? `. ${TREND[i.trend]}` : ''}</p></div>
+          <div class="score num" aria-label="Pain ${i.pain} out of 10">${i.pain}<small>/10</small></div></div>
+        ${chart(i)}<p class="does">${esc(i.effect)}</p>${i.physio ? '<p class="does">It\'s worth seeing a physio about this one.</p>' : ''}
+        <p class="sub" style="margin-top:0.5rem">Last score ${ago(i.rated_days_ago)}.</p>
+        <details><summary>Every entry</summary>${log(i)}</details>
+        ${tell(i.area === 'other' ? `Injury update, ${i.name}: ` : `My ${i.name.toLowerCase()} is now `, 'Update it')}</section>`).join('') || '<section class="card"><h2>Nothing being tracked</h2><p class="sub">Good. If that changes, say so early: a few easy days now beats weeks off later.</p></section>'}
+      ${tell('Something hurts: ', D.active.length ? 'Something else hurts' : 'Tell your coach')}
+      ${D.healed.length ? `<section class="card" style="margin-top:1.2rem"><h2>Healed</h2>${D.healed.map(i => `<details><summary>${esc(i.name)}, ${days(i.days)}, healed ${day(i.healed, {day: 'numeric', month: 'short', year: 'numeric'})}</summary>${i.what && i.area !== 'other' ? `<p class="sub">${esc(i.what)}</p>` : ''}${log(i)}</details>`).join('')}</section>` : ''}
+      <p class="sub" style="margin-top:1rem">This is a record, not medical advice. For severe pain, swelling, numbness or anything that won't take weight, get it seen.</p>`;
+  }).catch(fail);
+</script>
+{% endblock %}

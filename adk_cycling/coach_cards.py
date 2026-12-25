@@ -320,9 +320,18 @@ def weather_card(_: str) -> dict:
                 note="Work days only count before and after work.")
 
 
+def injuries_card(_: str) -> dict:
+    d = sd.get_injuries()
+    rows = [{"title": i["name"], "text": " ".join(x for x in (f"{i['trend'].capitalize()}." if i["trend"] else "", i["effect"]) if x), "value": f"{i['pain']}/10",
+             "tone": "red" if i["pain"] >= 6 else "amber" if i["pain"] >= 4 or i["avoid"] else "green"} for i in d["active"]]
+    return _new("card", title="Injuries", rows=rows or [{"title": "Nothing being tracked", "text": "Tell me if something hurts and your plan will work around it."}],
+                link={"href": "/injuries", "text": "History"})
+
+
 CARDS: dict[str, Callable[[str], dict]] = {
     "today": today_card, "week": week_card, "race": race_card, "all_races": races_card, "race_build_up": build_up_card, "food": food_card,
     "session": session_card, "last_night": night_card, "week_review": review_card, "sleep_patterns": patterns_card, "weather": weather_card,
+    "injuries": injuries_card,
 }
 
 

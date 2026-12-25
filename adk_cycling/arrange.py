@@ -10,6 +10,7 @@ week is kept exactly as they left it (`set`), so nothing shuffles behind their b
   commute_days  weekdays they usually cycle to work, 0 is Monday (from Settings)
   days          {date: {"commute": bool, "event": {"kind", "label"}}}, one-off changes
   set           {monday: [app sessions]}, weeks they've rearranged
+  avoid         sports an injury rules out for now, see injuries.py
 """
 from __future__ import annotations
 
@@ -62,7 +63,7 @@ def commutes(d: date, life: dict) -> bool:
     day = (life.get("days") or {}).get(d.isoformat()) or {}
     if "commute" in day:
         return bool(day["commute"])
-    if (day.get("event") or {}).get("kind") == "away":
+    if (day.get("event") or {}).get("kind") == "away" or "ride" in (life.get("avoid") or []):
         return False
     return d.weekday() in (life.get("commute_days") or []) and d not in bank_holidays(d.year)
 
@@ -71,13 +72,27 @@ def event(d: date, life: dict) -> Optional[dict]:
     return ((life.get("days") or {}).get(d.isoformat()) or {}).get("event")
 
 
+def _around(sessions: list[dict], avoid: list[str]) -> list[dict]:
+    """Take out what an injury rules out. A run becomes an easy ride if riding is fine."""
+    out = []
+    for s in sessions:
+        needs = {"run", "ride"} if s["kind"] == "brick" else {s["kind"]}
+        if not needs & set(avoid):
+            out.append(s)
+        elif "run" in needs and "ride" not in avoid and not any(x["kind"] in ("ride", "brick") and x["date"] == s["date"] for x in sessions if x is not s):
+            title, _, how = du.SUGGESTIONS["ride"]
+            out.append({**{k: v for k, v in s.items() if k not in ("work", "where", "session_type")}, "kind": "ride", "title": title, "how": how,
+                        "note": f"Instead of: {s['title']}. Only if it's pain-free."})
+    return out
+
+
 # ── The next two weeks ───────────────────────────────────────────────────────
 
 def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], can_run: bool, life: dict,
           outlook: Optional[dict] = None) -> list[dict]:
     """This week and next: stage, targets, what's done and the app's own sessions. With a
     forecast (see weather.outlook), the app's rides avoid the grim days."""
-    window, this_monday = du.season_window(today), monday_of(today)
+    window, this_monday, avoid = du.season_window(today), monday_of(today), life.get("avoid") or []
     work = du.commute_ids(acts, life.get("commute_days") or [])
     out = []
     for monday in (this_monday, this_monday + timedelta(days=7)):
@@ -87,8 +102,8 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
         blocked = {d.isoformat() for d in days if (event(d, life) or {}).get("kind") in NO_TRAINING}
         blocked |= {d.isoformat() for d in days if (d.month, d.day) == (12, 25)}  # nothing suggested; they can still add something
         riding = {d.isoformat() for d in days if commutes(d, life)}
-        # Pain today says nothing certain about next week.
-        fit, kind = can_run or monday > today, race_ready.week_kind(monday, races)
+        # Pain today says nothing certain about next week, unless it's an injury they're tracking.
+        fit, kind = "run" not in avoid and (can_run or monday > today), race_ready.week_kind(monday, races)
         # With a Garmin plan the app fills in around it. Without one it sets the week.
         ours = not any(s["date"] >= today.isoformat() and s.get("status") == "pending" and s["session_type"] != "rest" for s in plan)
         kept = (life.get("set") or {}).get(monday.isoformat())
@@ -122,6 +137,8 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
             if ours and phase == "taper":
                 week["suggestions"] = quality.openers(week["suggestions"], races)
             week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
+        if avoid:
+            week = {**week, "suggestions": _around(week["suggestions"], avoid)}
         out.append({**week, "monday": monday.isoformat(), "start": start.isoformat(), "phase": phase, "arranged": kept is not None})
     return out
 
@@ -232,6 +249,9 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
     def check(kind: str, minutes: int, day: date, longer: bool) -> None:
         if kind in ("run", "brick") and day == today and not can_run:
             raise ValueError("No running today because of the pain or illness they logged. Offer a pain-free easy ride or rest.")
+        out = {"run", "ride"} & set(life.get("avoid") or []) & ({"run", "ride"} if kind == "brick" else {kind})
+        if out:
+            raise ValueError(f"The injury they're tracking rules out {' and '.join('running' if k == 'run' else 'riding' for k in sorted(out))} for now. If it's better, update the injury first.")
         if day.isoformat() in race_days:
             raise ValueError(f"{day:%A} is race day. Nothing else goes on it.")
         if longer and kind == "run" and minutes > longest:
