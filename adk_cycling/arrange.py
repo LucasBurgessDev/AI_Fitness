@@ -10,7 +10,7 @@ week is kept exactly as they left it (`set`), so nothing shuffles behind their b
   commute_days  weekdays they usually cycle to work, 0 is Monday (from Settings)
   days          {date: {"commute": bool, "event": {"kind", "label"}}}, one-off changes
   set           {monday: [app sessions]}, weeks they've rearranged
-  avoid         sports an injury rules out for now, see injuries.py
+  avoid, gentle, run_walk   what an injury changes, see injuries.for_plan
 """
 from __future__ import annotations
 
@@ -72,17 +72,23 @@ def event(d: date, life: dict) -> Optional[dict]:
     return ((life.get("days") or {}).get(d.isoformat()) or {}).get("event")
 
 
-def _around(sessions: list[dict], avoid: list[str]) -> list[dict]:
-    """Take out what an injury rules out. A run becomes an easy ride if riding is fine."""
-    out = []
-    for s in sessions:
+def _around(sessions: list[dict], life: dict, steps: list) -> list[dict]:
+    """Fit the week to an injury. What it rules out goes, and a run becomes an easy ride if
+    riding is fine. Coming back to running, each run takes the next of `steps`, which is
+    used up as it goes so the second week carries on from the first."""
+    out, avoid, back = [], set(life.get("avoid") or []), bool(life.get("run_walk"))
+    for s in sorted(sessions, key=lambda s: s["date"]):
         needs = {"run", "ride"} if s["kind"] == "brick" else {s["kind"]}
-        if not needs & set(avoid):
+        if s["kind"] == "ride" and life.get("gentle") and s.get("work"):
+            s = quality.plain(s)
+        if needs & avoid or back and s["kind"] == "brick":
+            if "run" in needs and "ride" not in avoid and not any(x["kind"] in ("ride", "brick") and x["date"] == s["date"] for x in sessions if x is not s):
+                out.append({**quality.plain({**s, "kind": "ride"}), "note": f"Instead of: {s['title']}. Only if it's pain-free."})
+        elif s["kind"] == "run" and back:
+            title, minutes, how = steps.pop(0) if len(steps) > 1 else steps[0]
+            out.append({**quality.plain(s), "title": title, "minutes": minutes, "how": f"{how} Stop if it hurts more than 3 out of 10."})
+        else:
             out.append(s)
-        elif "run" in needs and "ride" not in avoid and not any(x["kind"] in ("ride", "brick") and x["date"] == s["date"] for x in sessions if x is not s):
-            title, _, how = du.SUGGESTIONS["ride"]
-            out.append({**{k: v for k, v in s.items() if k not in ("work", "where", "session_type")}, "kind": "ride", "title": title, "how": how,
-                        "note": f"Instead of: {s['title']}. Only if it's pain-free."})
     return out
 
 
@@ -93,6 +99,7 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
     """This week and next: stage, targets, what's done and the app's own sessions. With a
     forecast (see weather.outlook), the app's rides avoid the grim days."""
     window, this_monday, avoid = du.season_window(today), monday_of(today), life.get("avoid") or []
+    steps = list(life.get("run_walk") or [])
     work = du.commute_ids(acts, life.get("commute_days") or [])
     out = []
     for monday in (this_monday, this_monday + timedelta(days=7)):
@@ -137,8 +144,8 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
             if ours and phase == "taper":
                 week["suggestions"] = quality.openers(week["suggestions"], races)
             week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
-        if avoid:
-            week = {**week, "suggestions": _around(week["suggestions"], avoid)}
+        if avoid or steps or life.get("gentle"):
+            week = {**week, "suggestions": _around(week["suggestions"], life, steps)}
         out.append({**week, "monday": monday.isoformat(), "start": start.isoformat(), "phase": phase, "arranged": kept is not None})
     return out
 

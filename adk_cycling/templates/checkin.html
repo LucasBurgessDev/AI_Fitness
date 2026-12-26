@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Check-in · Health Coach{% endblock %}
 
-{% block page_style %}{% include "_season_shared.html" %}{% include "_calendar_prompt.html" %}
+{% block page_style %}{% include "_season_shared.html" %}{% include "_calendar_prompt.html" %}{% include "_injury_cards.html" %}
 <style>
   .picks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.35rem; margin-bottom: 0.8rem; }
   .picks .pick { padding: 0 0.1rem; font-size: clamp(0.7rem, 3.4vw, 0.85rem); }
@@ -196,6 +196,7 @@
         <div class="done-sub" id="done-evening-time"></div>
       </div>
       <div id="tomorrow" style="margin-top:1rem"></div>
+      <div id="hurt" hidden></div>
       <div id="fields-evening">
         <div class="checkin-card" id="e-priority" style="display:none"></div>
         <div class="checkin-card">
@@ -394,6 +395,9 @@
   }
   // showDay() redraws the card the form was moved into, so put the form back first.
   function keepBodyForm() { $('fields-morning').append($('body-form')); }
+
+  // Saved as they're tapped, so they don't wait for the rest of the form.
+  api('/api/injuries').then(D => InjuryCards.show($('hurt'), InjuryCards.due(D.active, D.healed))).catch(() => {});
 
   async function showTomorrow() {
     try {

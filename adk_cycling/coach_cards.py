@@ -322,8 +322,9 @@ def weather_card(_: str) -> dict:
 
 def injuries_card(_: str) -> dict:
     d = sd.get_injuries()
-    rows = [{"title": i["name"], "text": " ".join(x for x in (f"{i['trend'].capitalize()}." if i["trend"] else "", i["effect"]) if x), "value": f"{i['pain']}/10",
+    rows = [{"title": i["name"], "text": " ".join(x for x in (f"{i['stage_label']}, day {i['days'] + 1}.", f"{i['trend'].capitalize()}." if i["trend"] else "", i["effect"]) if x), "value": f"{i['pain']}/10",
              "tone": "red" if i["pain"] >= 6 else "amber" if i["pain"] >= 4 or i["avoid"] else "green"} for i in d["active"]]
+    rows += [{"title": t["title"], "text": t["text"], "tone": "amber"} for t in d["trends"][:2]]
     return _new("card", title="Injuries", rows=rows or [{"title": "Nothing being tracked", "text": "Tell me if something hurts and your plan will work around it."}],
                 link={"href": "/injuries", "text": "History"})
 

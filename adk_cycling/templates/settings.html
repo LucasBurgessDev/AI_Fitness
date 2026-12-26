@@ -77,6 +77,8 @@
           <span class="amount"><input type="time" name="training_reminder_time" aria-label="Training time" step="1800" value="{{ r.get('training_reminder_time', '17:00') }}"></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="evening_checkin_enabled" value="true" {% if r.get('evening_checkin_enabled') %}checked{% endif %}><span>Evening check-in</span>
           <span class="amount"><input type="time" name="evening_checkin_time" aria-label="Evening check-in time" step="1800" value="{{ r.get('evening_checkin_time', '21:00') }}"></span></label>
+        <label class="opt"><input type="checkbox" class="sw" name="injury_enabled" value="true" {% if r.get('injury_enabled', True) %}checked{% endif %}><span>Injuries<small>Only while you're tracking one: its score, exercises and checks</small></span>
+          <span class="amount"><input type="time" name="injury_time" aria-label="Injury reminder time" step="1800" value="{{ r.get('injury_time', '18:30') }}"></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="week_plan_enabled" value="true" {% if r.get('week_plan_enabled', True) %}checked{% endif %}><span>Plan your week<small>Sundays, for commuting and anything else that's on</small></span>
           <span class="amount"><input type="time" name="week_plan_time" aria-label="Week planning time" step="1800" value="{{ r.get('week_plan_time', '18:00') }}"></span></label>
         <label class="opt"><input type="checkbox" class="sw" name="weekly_digest_enabled" value="true" {% if r.get('weekly_digest_enabled') %}checked{% endif %}><span>Week in review<small>Sundays, with one change for next week</small></span>

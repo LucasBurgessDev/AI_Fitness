@@ -105,9 +105,65 @@ def offer_injury(**change: Any) -> dict:
     if do == "remove":
         return _offer("injury", f"Remove {who}", "Takes it out of your injuries altogether, history included.", "Remove it", change)
     if do == "healed":
-        return _offer("injury", f"{who}: healed", f"After {(du._d(i['healed']) - du._d(i['started'])).days} days. Your plan goes back to normal, building running up gently.", "Mark as healed", change)
+        ahead = injuries.next_stage(next(x for x in before if x["id"] == i["id"]), season_data._runs(season_data.load_activities(56)), season_data.today_local())
+        card = _offer("injury", f"{who}: healed", "Your plan goes back to normal, building running up gently. I'll check on it for four weeks.", "Mark as healed", change)
+        if ahead["to"] != "healed" or not ahead["met"]:
+            card["warnings"] = ["That's sooner than the usual steps. Still to do: " + "; ".join(n["text"].lower() for n in ahead["needs"] if not n["met"]) + "." if not ahead["met"]
+                                else f"That skips a stage: {ahead['label'].lower()}."]
+        return card
     since = f" Started {_nice(i['started'])}." if change.get("started") else ""
+    if any(x["id"] == i["id"] and x.get("healed") for x in before):
+        since += " It healed recently, so this picks up the same one."
     return _offer("injury", f"{'Track' if new else 'Update'} {who}: {injuries.pain(i)} out of 10", f"{injuries.effect(i)}{since}", "Track it" if new else "Update it", change)
+
+
+STEP_SAID = {"todo_add": "Added to its to-dos", "todo_tick": "Ticked off", "stage": "Moved on", "fine": "Good. Noted", "physio": "Noted"}
+
+
+def offer_injury_step(area: str, step: str, side: str = "", text: str = "", every: str = "daily", on: str = "") -> dict:
+    """The rest of what can be done to an injury: to-dos, stages and the checks after it's healed."""
+    import injuries
+    import season_data
+    import season_store
+    items, today = season_store.load().get("injuries") or [], season_data.today_local()
+    if step == "still_fine":
+        i = next((i for i in items if i["area"] == area and side in ("", i.get("side")) and injuries.watch(i, today)), None)
+    else:
+        i = injuries.find(items, area, side)
+    if i is None:
+        raise ValueError("There's no injury like that being tracked.")
+    who, a, button, detail = injuries.name(i), {"id": i["id"]}, "Do it", ""
+    warn = []
+    if step == "add_todo":
+        do, title, button = "todo_add", f"Add to-do: {text[:80]}", "Add it"
+        detail = {"daily": "Every day", "alternate": "Every other day", "weekly": "Once a week", "once": f"Once, on {_nice(on)}" if on else "Once"}.get(every, "") + f", for your {injuries.low(i)}."
+        a |= {"text": text, "every": every, "on": on}
+    elif step == "tick_todo":
+        t = next((t for t in i.get("todos") or [] if text and text.lower() in t["text"].lower()), None)
+        if not t or today.isoformat() in t["done"]:
+            raise ValueError("There's no to-do like that left today. They have: " + (", ".join(t["text"] for t in i.get("todos") or []) or "none") + ".")
+        do, title, button, a = "todo_tick", f"Done: {t['text']}", "Tick it off", {**a, "todo": t["id"]}
+    elif step in ("move_on", "step_back"):
+        nxt = injuries.next_stage(i, season_data._runs(season_data.load_activities(56)), today)
+        if step == "move_on" and nxt["to"] == "healed":
+            raise ValueError("The next stage is healed. Use offer_injury_log with status healed.")
+        to = nxt["to"] if step == "move_on" else "settle"
+        do, a = "stage", {**a, "to": to}
+        title, button = f"{who}: {injuries.STAGES[to].lower()}", "Move on" if step == "move_on" else "Go back"
+        detail = injuries.effect({**i, "stage": to, "avoid": [k for k in i.get("avoid") or [] if to != "return" or k != "run"]})
+        if step == "move_on" and not nxt["met"]:
+            warn = ["Not quite there yet. Still to do: " + "; ".join(n["text"].lower() for n in nxt["needs"] if not n["met"]) + "."]
+    elif step == "saw_physio":
+        do, title, button = "physio", f"{who}: seen by a physio", "Note it"
+    elif step == "still_fine":
+        do, title, button = "fine", f"{who}: still fine", "Yes, still fine"
+    else:
+        raise ValueError("step is one of: add_todo, tick_todo, move_on, step_back, saw_physio, still_fine")
+    injuries.act(items, do, a, today)  # so an offer that can't work is never shown
+    card = _offer("injury_step", title, detail, button, {"do": do, **a})
+    if warn:
+        card["warnings"] = warn
+    return card
 
 
 def run(email: str, action: dict) -> str:
@@ -167,6 +223,12 @@ def run(email: str, action: dict) -> str:
         import season_data
         season_data.save_food(season_data.today_local().isoformat(), {"protein_g": a["protein_g"]}, add=True)
         return f"Added {a['protein_g']} g"
+    if kind == "injury_step":
+        import garmin_send
+        import season_data
+        season_data.act_on_injury(a["do"], a)
+        garmin_send.ask()
+        return STEP_SAID[a["do"]]
     if kind == "injury":
         import season_data
         saved = season_data.save_injury(a)

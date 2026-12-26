@@ -1,37 +1,83 @@
 {% extends "base.html" %}
 {% block title %}Injuries · Health Coach{% endblock %}
-{% block page_style %}{% include "_season_shared.html" %}
+{% block page_style %}{% include "_season_shared.html" %}{% include "_injury_cards.html" %}
 <style>
-  .hurt-top { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; } .hurt-top h2 { margin-bottom: 0.15rem; font-size: 1.1rem; }
-  .p-low { --p: var(--green); } .p-mid { --p: var(--amber); } .p-high { --p: var(--watts); }
-  .score { font-size: 1.6rem; font-weight: 700; line-height: 1.1; color: var(--p); white-space: nowrap; } .score small { font-size: 0.85rem; font-weight: 400; color: var(--text-muted); }
-  .scores { display: flex; align-items: flex-end; gap: 4px; height: 74px; margin: 1rem 0 0.3rem; } .scores i { flex: 1; max-width: 26px; border-radius: 3px 3px 0 0; background: var(--p); min-height: 3px; }
-  .ends { display: flex; justify-content: space-between; }
-  .does { margin-top: 0.8rem; line-height: 1.5; font-size: 0.93rem; }
-  .wide { display: block; text-align: center; text-decoration: none; min-height: 44px; line-height: 1.7; margin-top: 1rem; }
-  details summary { cursor: pointer; font-size: 0.88rem; margin-top: 0.8rem; min-height: 32px; }
+  .way { list-style: none; display: flex; gap: 4px; margin: 1rem 0 0; padding: 0; } .way li { flex: 1; border-top: 4px solid var(--border); padding-top: 0.35rem; font-size: 0.74rem; line-height: 1.3; color: var(--text-muted); }
+  .way .done { border-color: var(--green); } .way .now { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  .scores { display: flex; align-items: flex-end; gap: 4px; height: 74px; margin: 1.1rem 0 0.3rem; } .scores i { flex: 1; max-width: 26px; border-radius: 3px 3px 0 0; background: var(--p); min-height: 3px; }
+  .needs { list-style: none; padding: 0; margin: 0; font-size: 0.9rem; line-height: 1.7; } .needs li::before { content: '○'; display: inline-block; width: 1.4rem; color: var(--text-muted); } .needs .met::before { content: '✓'; color: var(--green); }
+  .ij summary { cursor: pointer; font-size: 0.9rem; padding: 0.7rem 0; min-height: 44px; } .ij details { border-top: 1px solid var(--border); } .ij details:first-of-type { margin-top: 1rem; }
+  .ij .row button { min-width: 44px; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.7rem; }
+  .flag { border-left: 4px solid var(--amber); } .flag.info { border-color: var(--accent); }
 </style>{% endblock %}
-{% block content %}<main class="page"><div id="root" class="sub">Loading…</div></main>{% endblock %}
+{% block content %}<main class="page"><div class="page-head"><h1>Injuries</h1><p class="sub">From the first twinge until it's gone. Your training works around whatever is here.</p></div><div id="root" class="sub">Loading…</div></main>{% endblock %}
 {% block page_script %}
 <script>
-  const tone = p => p >= 6 ? 'p-high' : p >= 4 ? 'p-mid' : 'p-low', short = {day: 'numeric', month: 'short'};
-  const ago = n => n === 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`, days = n => `${n} day${n === 1 ? '' : 's'}`;
-  const TREND = {easing: 'Easing', worse: 'Getting worse', 'no change': 'No change'};
-  const tell = (text, label) => `<a class="btn-quiet wide" href="/chat?from=/injuries&ask=${encodeURIComponent(text)}">${label}</a>`;
-  const log = i => i.readings.slice().reverse().map(r => `<div class="row"><div>${day(r.date)}${r.note ? `<small>${esc(r.note)}</small>` : ''}</div><span class="num">${r.pain}/10</span></div>`).join('');
-  const chart = i => { const r = i.readings.slice(-20); return r.length < 2 ? '' : `<div class="scores" role="img" aria-label="Pain scores, oldest first: ${r.map(x => x.pain).join(', ')}">${r.map(x => `<i class="${tone(x.pain)}" style="height:${x.pain * 10}%"></i>`).join('')}</div><div class="ends sub"><span>${day(r[0].date, short)}</span><span>${day(r.at(-1).date, short)}</span></div>`; };
-  api('/api/injuries').then(D => {
-    $('root').className = '';
-    $('root').innerHTML = `<div class="page-head"><h1>Injuries</h1><p class="sub">Tell your coach when something hurts. It stays here until it heals, and your training works around it.</p></div>
-      ${D.active.map(i => `<section class="card ${tone(i.pain)}"><div class="hurt-top"><div><h2>${esc(i.name)}</h2><p class="sub">${i.what && i.area !== 'other' ? esc(i.what) + '. ' : ''}${i.days ? `${days(i.days)} so far` : 'Started today'}${i.trend ? `. ${TREND[i.trend]}` : ''}</p></div>
-          <div class="score num" aria-label="Pain ${i.pain} out of 10">${i.pain}<small>/10</small></div></div>
-        ${chart(i)}<p class="does">${esc(i.effect)}</p>${i.physio ? '<p class="does">It\'s worth seeing a physio about this one.</p>' : ''}
-        <p class="sub" style="margin-top:0.5rem">Last score ${ago(i.rated_days_ago)}.</p>
-        <details><summary>Every entry</summary>${log(i)}</details>
-        ${tell(i.area === 'other' ? `Injury update, ${i.name}: ` : `My ${i.name.toLowerCase()} is now `, 'Update it')}</section>`).join('') || '<section class="card"><h2>Nothing being tracked</h2><p class="sub">Good. If that changes, say so early: a few easy days now beats weeks off later.</p></section>'}
-      ${tell('Something hurts: ', D.active.length ? 'Something else hurts' : 'Tell your coach')}
-      ${D.healed.length ? `<section class="card" style="margin-top:1.2rem"><h2>Healed</h2>${D.healed.map(i => `<details><summary>${esc(i.name)}, ${days(i.days)}, healed ${day(i.healed, {day: 'numeric', month: 'short', year: 'numeric'})}</summary>${i.what && i.area !== 'other' ? `<p class="sub">${esc(i.what)}</p>` : ''}${log(i)}</details>`).join('')}</section>` : ''}
+  const {tone, btn, pad, todos, watching} = InjuryCards, short = {day: 'numeric', month: 'short'}, full = {...short, year: 'numeric'};
+  const days = n => `${n} day${n === 1 ? '' : 's'}`, cap = s => s[0].toUpperCase() + s.slice(1);
+  const TREND = {easing: 'Easing', worse: 'Getting worse', 'no change': 'No change'}, SIDES = [['', 'Not one side'], ['left', 'Left'], ['right', 'Right'], ['both', 'Both']];
+  const AVOID = [['none', 'Nothing extra'], ['run', 'Running'], ['ride', 'Riding'], ['both', 'Running and riding']];
+  const opts = (list, at) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === at ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const fold = (k, title, html) => `<details data-k="${k}"><summary>${title}</summary>${html}</details>`;
+  const chart = i => { const r = i.readings.slice(-20); return r.length < 2 ? '' : `<div class="scores" role="img" aria-label="Pain scores, oldest first: ${r.map(x => x.pain).join(', ')}">${r.map(x => `<i class="${tone(x.pain)}" style="height:${x.pain * 10}%"></i>`).join('')}</div><div class="ij-ends q"><span>${day(r[0].date, short)}</span><span>${day(r.at(-1).date, short)}</span></div>`; };
+  const log = (i, edit) => i.readings.slice().reverse().map(r => `<div class="row"><div>${day(r.date)}${r.note ? `<small>${esc(r.note)}</small>` : ''}</div><span class="num">${r.pain}/10</span>${edit && i.readings.length > 1 ? btn('✕', 'unscore', i.id, `data-date="${r.date}" data-sure="Delete this score?" aria-label="Delete the score for ${day(r.date)}"`) : ''}</div>`).join('');
+  const told = c => [c.helped && `What helped: ${esc(c.helped)}`, c.cause && `Likely cause: ${esc(c.cause)}`].filter(Boolean).map(t => `<p class="q">${t}</p>`).join('');
+  const where = i => { const a = i.avoid || [], at = a.length > 1 ? 'both' : a[0] || 'none'; return `<div class="two"><label class="field">Where<select name="area">${opts(AREAS.map(a => [a, cap(a)]), i.area)}</select></label>
+      <label class="field">Side<select name="side">${opts(SIDES, i.side || '')}</select></label></div>
+    <label class="field">What it is, if you know<input name="what" maxlength="80" value="${esc(i.what)}" placeholder="Runner's knee"></label>
+    <div class="two"><label class="field">Started<input type="date" name="started" max="${TODAY}" value="${i.started || TODAY}"></label>
+      <label class="field">Told to avoid<select name="avoid">${opts(AVOID, at)}</select></label></div>`; };
+  const remove = i => btn('Delete it', 'remove', i.id, `data-sure="Delete ${esc(i.name)} and its whole history? To keep the history, mark it as healed instead."`);
+  const closing = i => `<form data-do="close" data-id="${i.id}"><label class="field">What helped?<input name="helped" maxlength="300" placeholder="Rest, calf raises, new shoes"></label>
+    <label class="field">What do you think caused it?<input name="cause" maxlength="300" placeholder="Two hard runs in a row"></label><button class="p">Mark as healed</button><p class="q" style="margin-top:0.6rem">Both are optional. They're shown if it ever comes back.</p></form>`;
+
+  function next(i) {
+    const n = i.next, heal = n.to === 'healed';
+    return `<h3>${heal ? 'Before calling it healed' : `Before you move on to: ${n.label.toLowerCase()}`}</h3><ul class="needs">${n.needs.map(x => `<li class="${x.met ? 'met' : ''}">${esc(x.text)}<span style="position:absolute;clip-path:inset(50%)">${x.met ? ', done' : ', not yet'}</span></li>`).join('')}</ul>
+      ${heal ? (n.met ? `<h3>Ready when you are</h3>${closing(i)}` : '') : `<div class="ij-go">${btn(n.met ? `Move on: ${n.label.toLowerCase()}` : 'Move on early', 'stage', i.id, `data-to="${n.to}" ${n.met ? '' : 'data-sure="You haven\'t done everything this stage needs. Move on anyway?"'}`, n.met ? 'p' : '')}</div>`}`;
+  }
+
+  const card = i => `<section class="ij ${tone(i.pain)}" id="${i.id}"><div class="ij-top"><div><h2>${esc(i.name)}</h2><p class="q">${i.what && i.area !== 'other' ? esc(i.what) + '. ' : ''}${i.days ? `${days(i.days)} so far` : 'Started today'}${i.flares ? '. It came back' : ''}${i.trend ? `. ${TREND[i.trend]}` : ''}</p></div>
+      <div class="ij-n" aria-label="Pain ${i.pain} out of 10">${i.pain}<small>/10</small></div></div>
+    <ol class="way" aria-label="Stages">${i.path.map(p => `<li class="${p.state}" ${p.state === 'now' ? 'aria-current="step"' : ''}>${p.label}</li>`).join('')}</ol>
+    <p style="margin-top:0.9rem">${esc(i.effect)}</p>
+    ${i.back_off ? `<p style="margin-top:0.6rem"><b>It's hurting more again.</b> Going back a stage now saves time later.</p><div class="ij-go">${btn('Back to calming it down', 'stage', i.id, 'data-to="settle"', 'p')}</div>` : ''}
+    <h3>How is it today?</h3>${pad(i)}
+    ${i.rated_days_ago ? '' : `<form data-do="score" data-id="${i.id}" data-pain="${i.pain}" class="ij-do"><input name="note" maxlength="300" aria-label="Note for today" placeholder="Add a note for today" value="${esc(i.readings.at(-1).note)}" style="flex:1;min-width:0;min-height:44px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:0 0.7rem;font:400 1rem 'Inter',sans-serif"><button>Save</button></form>`}
+    ${i.step ? `<h3>Your next run, ${Math.min(i.step.done + 1, i.step.of)} of ${i.step.of}</h3><p><b>${esc(i.step.title)}.</b> ${esc(i.step.how)} Stop if it hurts more than 3 out of 10.</p>
+      <p class="q" style="margin-top:0.3rem">${i.step.waiting ? "You've run on it. Tomorrow's score decides whether to go up a step." : 'A run counts once you score 3 or below the day after. Runs come in from your watch.'}</p>
+      ${i.readings.at(-1).run || i.rated_days_ago ? '' : `<div class="ij-go">${btn('I ran without my watch today', 'score', i.id, `data-pain="${i.pain}" data-run="1"`)}</div>`}` : ''}
+    <h3>To do</h3>${todos(i, true) || '<p class="q">Nothing yet. Add your exercises or an appointment, and you\'ll be reminded.</p>'}
+    ${i.ideas.length ? `<p class="q" style="margin-top:0.8rem">Common ones for this. Go with your physio's if you have some, and stop if it hurts.</p><div class="ij-go">${i.ideas.map(t => btn(`+ ${esc(t)}`, 'todo_add', i.id, `data-text="${esc(t)}" data-every="alternate"`)).join('')}</div>` : ''}
+    ${i.physio ? `<h3>Worth seeing a physio</h3><p>It's bad enough, or has gone on long enough, to get it looked at.</p><div class="ij-go">${btn("I've had it looked at", 'physio', i.id)}</div>` : ''}
+    ${next(i)}${chart(i)}
+    ${fold(`todo-${i.id}`, 'Add a to-do', `<form data-do="todo_add" data-id="${i.id}" data-shut="todo-${i.id}"><label class="field">What<input name="text" maxlength="80" required placeholder="Calf raises, 3 × 15"></label><div class="two"><label class="field">How often<select name="every">${opts(Object.entries(InjuryCards.EVERY), 'daily')}</select></label><label class="field">On, if it's once<input type="date" name="on" min="${TODAY}"></label></div><button>Add it</button></form>`)}
+    ${fold(`log-${i.id}`, 'Every score', log(i, true))}
+    ${fold(`edit-${i.id}`, 'Change the details', `<form data-do="edit" data-id="${i.id}" data-shut="edit-${i.id}">${where(i)}<div class="ij-go" style="margin-top:0"><button>Save</button>${remove(i)}</div></form>`)}
+    ${i.stage !== 'settle' && !i.back_off ? fold(`back-${i.id}`, 'It got worse', `<p class="q">Go back to calming it down. Your history stays.</p><div class="ij-go">${btn('Back to calming it down', 'stage', i.id, 'data-to="settle"')}</div>`) : ''}
+    ${i.next.to === 'healed' && i.next.met ? '' : fold(`heal-${i.id}`, "It's already better", closing(i))}
+    <div class="ij-go"><a class="ij-b" href="/chat?from=/injuries&ask=${encodeURIComponent(i.area === 'other' ? `Injury update, ${i.name}: ` : `My ${i.name.toLowerCase()} is now `)}">Tell your coach</a></div></section>`;
+
+  const gone = i => fold(`old-${i.id}`, `${esc(i.name)}, ${days(i.days)}, healed ${day(i.healed, full)}`, `${i.what && i.area !== 'other' ? `<p class="q">${esc(i.what)}</p>` : ''}${i.flares ? `<p class="q">It came back ${i.flares === 1 ? 'once' : `${i.flares} times`} before that.</p>` : ''}${i.closings.map(told).join('')}${chart(i)}${log(i)}<div class="ij-go">${remove(i)}</div>`);
+  let AREAS = [], TODAY = '';
+
+  function draw(D) {
+    AREAS = D.areas; TODAY = D.today;
+    const watched = D.healed.filter(i => i.watch), root = $('root');
+    const flags = fresh => D.trends.filter(t => t.fresh === fresh).map(t => `<section class="ij flag ${t.tone}"><h2>${esc(t.title)}</h2><p>${esc(t.text)}</p></section>`).join('');  // new ones go first
+    root.className = '';
+    root.innerHTML = `<p class="ij-err"></p>${flags(true)}
+      ${D.active.map(card).join('') || '<section class="ij"><h2>Nothing being tracked</h2><p class="q">Good. If that changes, say so early: a few easy days now beats weeks off later.</p></section>'}
+      ${watched.map(i => `<section class="ij" id="${i.id}"><h2>${esc(i.name)}: keeping an eye on it</h2><p class="q">Day ${Math.min(i.watch.day, i.watch.of)} of ${i.watch.of} since it healed.${i.watch.due ? ' Time for a check.' : ''}</p>${watching(i)}</section>`).join('')}
+      ${flags(false)}
+      <section class="ij">${`<details data-k="new" style="margin:0;border:0"><summary><b>${D.active.length ? 'Something else hurts' : 'Something hurts'}</b></summary>
+        <form data-do="new" data-shut="new"><label class="field">How bad, out of 10<select name="pain">${opts(Array.from({length: 10}, (_, n) => [String(n + 1), String(n + 1)]), '3')}</select></label>${where({area: 'knee', side: '', avoid: []})}
+        <label class="field">Anything else<input name="note" maxlength="300" placeholder="Sore going downstairs"></label><button class="p">Track it</button></form></details>`}</section>
+      ${D.healed.length ? `<section class="ij"><h2>History</h2>${D.healed.map(gone).join('')}</section>` : ''}
       <p class="sub" style="margin-top:1rem">This is a record, not medical advice. For severe pain, swelling, numbness or anything that won't take weight, get it seen.</p>`;
-  }).catch(fail);
+  }
+
+  InjuryCards.wire($('root'), draw);
+  api('/api/injuries').then(D => { draw(D); if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }).catch(fail);
 </script>
 {% endblock %}
