@@ -12,10 +12,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from statistics import median
 from typing import Any, Optional
-from urllib.parse import quote
 
 import duathlon as du
-import injuries
 
 DAY_STARTS = 4         # before this it's still last night
 MORNING_ENDS = 14      # the Check-in page switches to the evening form here too
@@ -160,11 +158,12 @@ def next_up(now: datetime, day: dict[str, Any], log: dict[str, Any], stats: list
         add(62, "review", "See how your week went", "What went well, what slipped, and one thing to change next week.", "Open your review", "/review")
     if not day.get("week_planned", True) and ((today.weekday() == 6 and t >= 12) or (today.weekday() == 0 and 5 <= t < 12)):
         add(63, "plan-week", "Plan your week", "Say when you're cycling to work and what else is on. Training fits around it.", "Plan it", "/training/week")
-    old = next((i for i in day.get("injuries") or [] if i["rated_days_ago"] >= injuries.ASK_AFTER_DAYS), None)
-    if old and log["morning"] and t < 21:
-        add(78, "injury", f"How's your {old['name'].lower()}?" if old["area"] != "other" else f"{old['name']}: how is it now?",
-            f"You last put it at {old['pain']} out of 10, {old['rated_days_ago']} days ago. Your plan goes by that until you say otherwise.",
-            "Tell your coach", "/chat?from=/injuries&ask=" + quote(f"My {old['name'].lower()} is now "))
+    ranks = {"score": 78, "stage": 77, "check": 61, "todo": 59, "physio": 57}
+    for i in (day.get("injuries") or []) + (day.get("injuries_watched") or []):
+        # The morning check-in asks for the score too. One thing at a time; the card below has the rest.
+        first = next((a for a in i["actions"] if a["kind"] != "score" or log["morning"] or t >= MORNING_ENDS), None)
+        if first and 7 <= t < 22:
+            add(ranks[first["kind"]], f"injury-{first['kind']}-{i['id']}", first["title"], first["why"], "Open it", f"/injuries#{i['id']}")
     if not race and 10 <= t < 21:
         add(10, "first-race", "Pick your first race", "A date gives the training something to count back from.", "Add a race", "/season")
 

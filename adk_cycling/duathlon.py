@@ -547,7 +547,8 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
         if days >= 3:
             recurring.append(area)
 
-    can_run, avoid = True, (body or {}).get("avoid") or []  # see injuries.py
+    avoid = (body or {}).get("avoid") or []  # see injuries.py
+    can_run = "run" not in avoid
     if (body or {}).get("ill"):
         verdict, headline = "rest", "You're ill, so rest today"
         advice, can_run = "Nothing you do today makes you fitter. Restart easy once you feel normal.", False
@@ -557,7 +558,7 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
     elif "run" in avoid and "ride" in avoid:
         verdict, headline, can_run = "rest", "Rest today", False
         advice = "You're leaving out running and riding while your injury settles."
-    elif leg_pain >= 4 or "run" in avoid:
+    elif leg_pain >= 4 or (not can_run and (score is None or score >= 65)):  # a bad night still matters more
         verdict, headline, can_run = "swap", "No running today", False
         advice = "Swap to an easy ride if it's pain-free on the bike. Otherwise rest."
     elif score is None:
@@ -573,7 +574,8 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
         advice = f"{because}A walk, a stretch and an early night will do more for you than training."
     if recurring:
         advice += f" Your {' and '.join(sorted(recurring))} has come up at least 3 times this week. Worth seeing a physio."
-    return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run, "avoid": avoid, "because": because.strip(),
+    return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run, "avoid": avoid,
+            "strength_ok": can_run or verdict != "rest" and leg_pain < 4 and "strength" not in avoid, "because": because.strip(),
             "signals": signals, "synced_today": latest is not None}
 
 
@@ -609,7 +611,7 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
             out.append(s)
         elif ready["verdict"] == "rest":
             continue
-        elif not ready["can_run"] and kind == "strength":
+        elif not ready["can_run"] and kind == "strength" and not ready.get("strength_ok"):
             continue  # the routine is mostly legs
         elif "ride" in ready.get("avoid", ()) and (kind in ("ride", "brick") or not ready["can_run"]):
             continue

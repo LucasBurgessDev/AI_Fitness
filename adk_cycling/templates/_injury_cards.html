@@ -1,0 +1,81 @@
+<style>
+  .ij { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.2rem; margin-bottom: 1rem; scroll-margin-top: 5rem; }
+  .ij h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 0.15rem; } .ij h3 { font-size: 0.9rem; font-weight: 600; margin: 1.1rem 0 0.5rem; }
+  .ij p { line-height: 1.5; font-size: 0.9rem; } .ij .q { color: var(--text-muted); font-size: 0.85rem; }
+  .ij-top { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+  .p-low { --p: var(--green); } .p-mid { --p: var(--amber); } .p-high { --p: var(--watts); }
+  .ij-n { font: 700 1.6rem/1.1 'JetBrains Mono', monospace; color: var(--p); white-space: nowrap; } .ij-n small { font-size: 0.85rem; font-weight: 400; color: var(--text-muted); }
+  .ij-pad { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.35rem; }
+  .ij button, .ij a.ij-b { min-height: 44px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: 600 0.88rem 'Inter', sans-serif; padding: 0.4rem 0.8rem; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+  .ij-pad button { padding: 0; } .ij-pad button[aria-pressed="true"] { border-color: var(--p); box-shadow: inset 0 0 0 1px var(--p); color: var(--p); }
+  .ij button.p { background: var(--accent); border-color: var(--accent); color: var(--ground); } .ij button:disabled { opacity: 0.5; }
+  .ij button:focus-visible, .ij a:focus-visible, .ij summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ij-ends { display: flex; justify-content: space-between; margin-top: 0.3rem; } .ij-go { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+  .ij-do { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.4rem; }
+  .ij .ij-tick { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; gap: 0.6rem; font-weight: 500; }
+  .ij-tick::before { content: ''; flex: none; width: 18px; height: 18px; border: 2px solid var(--text-muted); border-radius: 5px; }
+  .ij-tick[aria-pressed="true"]::before { content: '✓'; border-color: var(--green); color: var(--green); font: 700 13px/14px 'Inter', sans-serif; text-align: center; }
+  .ij-tick small { display: block; color: var(--text-muted); font-weight: 400; font-size: 0.78rem; }
+  .ij-err { color: var(--watts); font-size: 0.85rem; } .ij-err:empty { display: none; }
+</style>
+<script>
+  // Injury cards, on Goals, the evening check-in and the Injuries page. Buttons and forms say what they
+  // do in data-do, and wire() sends it: everything in their data attributes and fields goes along.
+  const InjuryCards = (() => {
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const tone = p => p >= 6 ? 'p-high' : p >= 4 ? 'p-mid' : 'p-low';
+    const btn = (label, act, id, more = '', cls = '') => `<button type="button" class="${cls}" data-do="${act}" data-id="${id}" ${more}>${label}</button>`;
+    const EVERY = {daily: 'Every day', alternate: 'Every other day', weekly: 'Once a week', once: 'Once'};
+
+    const pad = (i, act = 'score', from = 0) => `<div class="ij-pad" role="group" aria-label="${esc(i.name)}: pain out of 10">${Array.from({length: 11 - from}, (_, n) => n + from).map(n =>
+      `<button type="button" class="${tone(n)}" data-do="${act}" data-id="${i.id}" data-pain="${n}" aria-pressed="${act === 'score' && !i.rated_days_ago && i.pain === n}">${n}</button>`).join('')}</div>
+      <div class="ij-ends q"><span>${from ? 'Barely there' : 'No pain'}</span><span>Worst</span></div>`;
+    const todos = (i, manage) => i.todos.filter(t => manage || t.due || t.ticked).map(t => `<div class="ij-do"><button type="button" class="ij-tick" data-do="todo_tick" data-id="${i.id}" data-todo="${t.id}" aria-pressed="${t.ticked}">
+      <span>${esc(t.text)}${manage ? `<small>${EVERY[t.every]}${t.on ? `, ${new Date(t.on + 'T12:00').toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})}` : ''}${t.every === 'once' ? '' : `. ${t.week} in the last 7 days`}</small>` : ''}</span></button>
+      ${manage ? btn('✕', 'todo_remove', i.id, `data-todo="${t.id}" aria-label="Remove ${esc(t.text)}"`) : ''}</div>`).join('');
+    const watching = i => `<div class="ij-go">${btn('Still fine', 'fine', i.id, '', 'p')}</div><details data-k="back-${i.id}"><summary class="q" style="cursor:pointer;padding:0.7rem 0">It's come back</summary><p class="q" style="margin-bottom:0.5rem">How bad is it?</p>${pad(i, 'back', 1)}</details>`;
+
+    function small(i) {
+      if (i.watch) return `<section class="ij"><h2>Is your ${esc(i.area === 'other' ? i.name : i.name.toLowerCase())} still fine?</h2><p class="q">It healed ${i.watch.day} days ago.</p>${watching(i)}</section>`;
+      const move = i.actions.find(a => a.kind === 'stage'), list = todos(i);
+      return `<section class="ij ${tone(i.pain)}"><div class="ij-top"><div><h2>${esc(i.name)}</h2><p class="q">${esc(i.stage_label)}, day ${i.days + 1}</p></div><div class="ij-n">${i.pain}<small>/10</small></div></div>
+        ${i.rated_days_ago ? `<h3>How is it today?</h3>${pad(i)}` : ''}${list ? `<h3>To do</h3>${list}` : ''}
+        ${move ? `<p style="margin-top:0.8rem"><b>${esc(move.title)}.</b> ${esc(move.why)}</p>` : ''}
+        <div class="ij-go"><a class="ij-b" href="/injuries#${i.id}">${move ? 'Take a look' : 'Open'}</a></div></section>`;
+    }
+
+    // Redraws from the answer. What was open stays open, and focus goes back where it was.
+    function wire(box, draw) {
+      const err = () => box.querySelector('.ij-err') || box.appendChild(Object.assign(document.createElement('p'), {className: 'ij-err'}));
+      async function send(from, body) {
+        if (box.dataset.busy) return;
+        if (from.dataset.sure && !confirm(from.dataset.sure)) return;
+        box.dataset.busy = 1;
+        try {
+          const res = await fetch('/api/injuries', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+          if (res.status === 401) { location.href = '/login'; return; }
+          const D = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(D.detail || D.error || "Couldn't save. Try again.");
+          const open = [...box.querySelectorAll('details[open][data-k]')].map(d => d.dataset.k).filter(k => k !== from.dataset.shut);
+          const same = ['do', 'id', 'pain', 'todo'].filter(k => from.dataset[k]).map(k => `[data-${k}="${CSS.escape(from.dataset[k])}"]`).join('');
+          draw(D);
+          open.forEach(k => { const d = box.querySelector(`details[data-k="${CSS.escape(k)}"]`); if (d) d.open = true; });
+          box.querySelector(same)?.focus({preventScroll: true});
+        } catch (e) { const p = err(); p.setAttribute('role', 'alert'); p.textContent = e.message; p.scrollIntoView({block: 'nearest'}); }
+        finally { delete box.dataset.busy; }
+      }
+      const data = el => { const {sure, shut, ...d} = el.dataset; return d; };
+      box.addEventListener('click', e => { const b = e.target.closest('button[data-do]'); if (b) send(b, data(b)); });
+      box.addEventListener('submit', e => { const f = e.target.closest('form[data-do]'); if (!f) return; e.preventDefault(); send(f, {...data(f), ...Object.fromEntries(new FormData(f))}); });
+    }
+
+    // The short cards. `list` is active injuries plus healed ones due a check.
+    function show(box, list, changed) {
+      const draw = l => { box.innerHTML = l.map(small).join(''); box.hidden = !l.length; };
+      if (!box.dataset.wired) { box.dataset.wired = 1; wire(box, D => { draw(due(D.active, D.healed)); changed?.(); }); }
+      draw(list);
+    }
+    const due = (active, healed) => [...active, ...healed.filter(i => i.watch?.due)];
+    return {esc, tone, btn, pad, todos, watching, wire, show, due, EVERY};
+  })();
+</script>

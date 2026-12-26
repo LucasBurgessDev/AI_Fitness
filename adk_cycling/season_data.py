@@ -15,6 +15,7 @@ from typing import Any
 import arrange
 import duathlon as du
 import injuries
+import injury_trends
 import race_ready
 import season_store
 
@@ -185,12 +186,16 @@ def _weight_kg(stats: list[dict]) -> float:
     return float(profile_store.load().get("weight_kg") or 80)
 
 
-def _life(season: dict) -> dict[str, Any]:
+def _runs(acts: list[dict]) -> set[str]:
+    return {str(a["date"])[:10] for a in acts if du.sport(a["activity_type"]) == "run"}
+
+
+def _life(season: dict, acts: list[dict], today: date) -> dict[str, Any]:
     """What they've told us about their weeks. The usual commuting days are a setting."""
     import profile as profile_store
     kept = season.get("week") or {}
     return {"commute_days": profile_store.load().get("commute_days") or [], "days": kept.get("days") or {}, "set": kept.get("set") or {},
-            "avoid": injuries.avoid(season.get("injuries") or [])}
+            **injuries.for_plan(season.get("injuries") or [], _runs(acts), today)}
 
 
 def _body_log(season: dict, today: date) -> dict:
@@ -214,7 +219,7 @@ def _week_inputs() -> dict[str, Any]:
     season = season_store.load()
     acts, stats = load_activities(56), load_stats()
     log = _body_log(season, today)
-    return {"today": today, "log": log, "season": season, "acts": acts, "stats": stats, "plan": _plan().get("sessions") or [], "life": _life(season),
+    return {"today": today, "log": log, "season": season, "acts": acts, "stats": stats, "plan": _plan().get("sessions") or [], "life": _life(season, acts, today),
             "ready": du.readiness(stats, log.get(today.isoformat()), log, today)}
 
 
@@ -294,7 +299,8 @@ def get_today() -> dict[str, Any]:
                       "rating": race_ready.rate(race, races, acts, stats, log, today)} if race else None,
         "season_opens_in": max((du.season_window(today)[0] - today).days, 0),
         "body": x["season"]["body_log"].get(iso),
-        "injuries": [injuries.summary(i, today) for i in injuries.active(mine)],
+        "injuries": [injuries.summary(i, today, _runs(acts)) for i in injuries.active(mine)],
+        "injuries_watched": [injuries.summary(i, today) for i in mine if injuries.watch(i, today)],
         "week_planned": to_plan.isoformat() in (x["season"].get("planned") or []),
         "body_areas": du.BODY_AREAS,
         "has_plan": bool(sessions),
@@ -342,8 +348,8 @@ def get_week_plan() -> dict[str, Any]:
     return {"today": today.isoformat(), "readiness": {k: x["ready"][k] for k in ("verdict", "headline", "can_run")},
             "done_this_week": [{"date": str(a["date"])[:10], "title": a["title"], "sport": du.sport(a["activity_type"]), "minutes": round((a.get("duration_s") or 0) / 60),
                                 **({"commute": True} if a.get("activity_id") in work else {})} for a in x["acts"] if str(a["date"])[:10] >= monday],
-            "injuries": [{k: s[k] for k in ("name", "pain", "rated_days_ago", "effect")} for i in injuries.active(x["season"].get("injuries") or [])
-                         for s in [injuries.summary(i, today)]],
+            "injuries": [{k: s[k] for k in ("name", "pain", "rated_days_ago", "stage_label", "effect")} for i in injuries.active(x["season"].get("injuries") or [])
+                         for s in [injuries.summary(i, today, _runs(x["acts"]))]],
             "longest_safe_run_min": arrange.run_cap(x["acts"], today), "indoor_trainer": trainer,
             "usual_commute_days": [["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"][i] for i in life["commute_days"] if i < 5],
             "weeks_they_arranged": [w["monday"] for w in weeks if w["arranged"]], "days": days}
@@ -413,7 +419,7 @@ def get_week_setup(which: str, changes: list[dict]) -> dict[str, Any]:
                                   for s in shown if s["date"] == iso]})
     return {"which": which, "monday": week["monday"], "end": (monday + timedelta(days=6)).isoformat(), "days": days, "base": base,
             "warnings": new["warnings"], "arranged": week["arranged"], "planned": week["monday"] in (x["season"].get("planned") or []), "events": arrange.EVENTS,
-            "injuries": [injuries.summary(i, today) for i in injuries.active(x["season"].get("injuries") or [])]}
+            "injuries": [injuries.summary(i, today, _runs(acts)) for i in injuries.active(x["season"].get("injuries") or [])]}
 
 
 def save_week_setup(which: str, changes: list[dict], base: str) -> None:
@@ -424,10 +430,30 @@ def save_week_setup(which: str, changes: list[dict], base: str) -> None:
 
 
 def get_injuries() -> dict[str, Any]:
-    today = today_local()
-    rows = [injuries.summary(i, today) for i in season_store.load().get("injuries") or []]
-    return {"today": today.isoformat(), "active": sorted((r for r in rows if not r["healed"]), key=lambda r: -r["pain"]),
+    """The whole record, and the patterns in it."""
+    today, season = today_local(), season_store.load()
+    items = season.get("injuries") or []
+    try:
+        acts = load_activities(injury_trends.YEAR + 40) if items else []
+    except Exception as exc:
+        LOGGER.warning("Injuries without activities: %s", exc)
+        acts = []
+    rows = [injuries.summary(i, today, _runs(acts)) for i in items]
+    return {"today": today.isoformat(), "areas": du.BODY_AREAS, "trends": injury_trends.find(items, acts, season["body_log"], today), "active": sorted((r for r in rows if not r["healed"]), key=lambda r: -r["pain"]),
             "healed": sorted((r for r in rows if r["healed"]), key=lambda r: r["healed"], reverse=True)}
+
+
+def act_on_injury(do: str, args: dict[str, Any]) -> dict[str, Any]:
+    """One tap on an injury card."""
+    today, out = today_local(), {}
+
+    def mutate(data: dict) -> None:
+        data["injuries"], out["injury"] = injuries.act(data.get("injuries") or [], do, args, today)
+        entry = data["body_log"].get(today.isoformat())
+        if entry and do in ("close", "remove"):
+            entry["niggles"] = [n for n in entry.get("niggles") or [] if n["area"] != out["injury"]["area"]]
+    season_store.update(mutate)
+    return out["injury"]
 
 
 def save_injury(change: dict[str, Any]) -> dict[str, Any]:
@@ -502,10 +528,12 @@ def get_insights(email: str) -> dict[str, Any]:
         except Exception as exc:
             LOGGER.warning("Catch-up card skipped: %s", exc)
             return fallback
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(5) as pool:
+        hurt = pool.submit(spare, lambda: get_injuries()["trends"], [])
         day, food = pool.submit(get_today), pool.submit(spare, lambda: _query(f"SELECT date, calories_eaten, protein_g FROM {food_days()} WHERE date >= '{since}' AND logged"), [])
         habits, mind = pool.submit(spare, lambda: get_patterns()["habits"], []), pool.submit(spare, lambda: get_mind()["grateful"], [])
         day, food, habits, mind = day.result(), food.result(), habits.result(), mind.result()
+        day["injury_trends"] = hurt.result()
     return {"date": day["date"], "cards": insights.build(now_local(), day, load_stats(), food, habits, mind)}
 
 

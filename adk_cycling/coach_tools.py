@@ -154,7 +154,7 @@ async def offer_food_log(what: str, calories: int, protein_g: int) -> dict:
     return await _card(OFFERED, coach_actions.offer_food, what, calories, protein_g)
 
 
-async def offer_injury_log(area: str, pain: int = -1, side: str = "", what: str = "", note: str = "", started: str = "", avoid: str = "", status: str = "active") -> dict:
+async def offer_injury_log(area: str, pain: int = -1, side: str = "", what: str = "", note: str = "", started: str = "", avoid: str = "", status: str = "active", helped: str = "", cause: str = "") -> dict:
     """Offer to track an injury or pain, update one, or mark it healed. It's kept until it
     heals, and the plan works around it. One already being tracked for that place is
     updated; otherwise it starts a new one. Ask how bad it is out of 10 if they haven't said.
@@ -170,14 +170,38 @@ async def offer_injury_log(area: str, pain: int = -1, side: str = "", what: str 
         started: YYYY-MM-DD, if it began before today.
         avoid: What they've been told or decided to leave out whatever the pain: run, ride or both. none clears it. Empty leaves it as it is.
         status: active, healed, or remove for one logged by mistake.
+        helped: With healed: what they say helped. Ask, because it's shown if it ever comes back.
+        cause: With healed: what they think brought it on, if they know.
     """
-    change = {"area": area, "pain": pain, "side": side, "what": what, "note": note, "started": started, "avoid": avoid, "status": status}
+    change = {"area": area, "pain": pain, "side": side, "what": what, "note": note, "started": started, "avoid": avoid, "status": status, "helped": helped, "cause": cause}
     return await _card(OFFERED, lambda: coach_actions.offer_injury(**change))
 
 
+async def offer_injury_step(area: str, step: str, side: str = "", text: str = "", every: str = "daily", on: str = "") -> dict:
+    """Offer the next thing for an injury that's being tracked: to-dos, moving through its
+    stages, or the checks after it's healed. Call get_injuries first.
+
+    Args:
+        area: The injury's area, as in get_injuries.
+        step: One of:
+            add_todo - an exercise or appointment to be reminded about; text, every and maybe on
+            tick_todo - they've done one today; text is part of its name
+            move_on - to the next stage, except healed, which is offer_injury_log
+            step_back - back to calming it down, when it's got worse
+            saw_physio - they've had it looked at
+            still_fine - a healed one that's still being watched hasn't come back
+        side: left, right or both, if there's more than one.
+        text: For to-dos: a few words, with sets if they gave them, e.g. "Calf raises, 3 x 15".
+        every: daily, alternate, weekly or once.
+        on: YYYY-MM-DD, for a one-off such as an appointment.
+    """
+    return await _card(OFFERED, coach_actions.offer_injury_step, area, step, side, text, every, on)
+
+
 async def get_injuries() -> str:
-    """Every injury, current and healed: pain scores by date, notes, how long it's lasted and
-    what it's doing to the plan. Call it when they mention an injury, pain or a physio."""
+    """Every injury, current and healed: its stage and what the next one needs, to-dos, pain
+    scores by date, how long it's lasted, what helped before, and patterns such as one that keeps
+    coming back. Call it when they mention an injury, pain or a physio."""
     import season_data
     return await _read(season_data.get_injuries)
 
@@ -216,4 +240,4 @@ async def get_check_ins(days: int = 14) -> str:
 
 
 ALL = [show_chart, show_card, get_week_plan, offer_week_changes, offer_session_done, offer_food_log,
-       offer_injury_log, get_injuries, get_week_review, get_sleep_patterns, get_check_ins]
+       offer_injury_log, offer_injury_step, get_injuries, get_week_review, get_sleep_patterns, get_check_ins]

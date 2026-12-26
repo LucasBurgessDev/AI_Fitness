@@ -191,7 +191,8 @@ def test_an_old_score_and_an_unplanned_week_come_up_on_goals():
     log = {"morning": True, "evening": False, "food_today": False, "food_yesterday": True}
     at = lambda d, h: {t["key"]: t for t in next_up(datetime(2027, 1, d, h), day, log, [], [])["tasks"]}
     assert "plan-week" in at(17, 13) and "plan-week" not in at(17, 10) and "plan-week" in at(18, 9) and "plan-week" not in at(19, 9)
-    assert at(17, 13)["injury"]["title"] == "How's your left knee?" and "My%20left%20knee" in at(17, 13)["injury"]["href"]
+    i = day["injuries"][0]["id"]
+    assert at(17, 13)[f"injury-score-{i}"]["title"] == "How's your left knee?" and at(17, 13)[f"injury-score-{i}"]["href"] == f"/injuries#{i}"
 
 
 def test_the_injury_tool_can_be_described_to_the_model():
