@@ -32,7 +32,7 @@ async def _card(note: str, fn: Callable[..., dict], *args: Any) -> dict:
 
 async def _read(fn: Callable[[], Any]) -> str:
     try:
-        return json.dumps(await asyncio.to_thread(fn), default=str)
+        return json.dumps(await asyncio.to_thread(fn), default=str, separators=(",", ":"))
     except Exception as exc:
         LOGGER.exception("Coach read failed: %s", exc)
         return "That couldn't be loaded."

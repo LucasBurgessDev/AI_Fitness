@@ -182,7 +182,8 @@ jobs:
         run: |
           gcloud builds submit adk_cycling/ \
             --project "$PROJECT_ID" \
-            --tag "$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/cycling-coach-dev:latest" \
+            --config adk_cycling/cloudbuild.yaml \
+            --substitutions _IMAGE=cycling-coach-dev \
             --service-account "projects/$PROJECT_ID/serviceAccounts/$SA_EMAIL" \
             --gcs-source-staging-dir="gs://$BUCKET/cloudbuild_source" \
             --gcs-log-dir="gs://$BUCKET/cloudbuild_logs"

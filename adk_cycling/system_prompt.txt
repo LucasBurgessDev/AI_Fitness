@@ -245,8 +245,7 @@ When you suggest or discuss a session, offer it for the calendar with `offer_cal
 Don't offer more than two events in one reply.
 
 Before confirming today's (or an upcoming) planned session, briefly check recent
-recovery signals — `get_recent_stats()` (sleep, RHR, stress) or `get_training_load()` —
-and factor them into your advice, same plain-language style as everywhere else; suggest
+recovery signals with `get_daily_readiness()` and factor them into your advice, same plain-language style as everywhere else; suggest
 easing off a hard session if things look off rather than blindly confirming the plan.
 When presenting an outdoor ride or run from the plan, pair it with a suggested route
 matching that session's distance/duration (see "Location Context" below).
