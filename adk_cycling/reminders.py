@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 GRACE_MIN = 20  # the scheduler runs every five minutes and can be late
 TRY_AGAIN = (10, 30, 60)  # minutes after the first, while the phone hasn't said it showed it
-Message = Optional[tuple[str, str, str]]  # title, body, url
+Message = Optional[tuple]  # title, body, url, and optionally more for the notification, such as buttons
 
 
 def due(now: datetime, at: Optional[str]) -> bool:
@@ -79,16 +79,29 @@ def week_plan(day: dict[str, Any], log: dict[str, Any]) -> Message:
     return "Plan your week 🗓️", f"{ask} Add that and anything else that's on, and your training fits around it.", "/training/week"
 
 
-BUILD = {"morning_checkin": morning, "training_reminder": training, "evening_checkin": evening, "week_plan": week_plan}
-WEEK_PLAN_TIME = "18:00"
+def injury(day: dict[str, Any], log: dict[str, Any]) -> Message:
+    """Once a day while something's being tracked, if there's anything left to do about it."""
+    todo = [(i, a) for i in day.get("injuries", []) + day.get("injuries_watched", []) for a in i["actions"] if a["kind"] != "physio"]
+    if not todo:
+        return None
+    i, first = todo[0]
+    then = [a["title"] for _, a in todo[1:]]
+    body = first["why"] + (f" Then: {then[0]}{f' and {len(then) - 1} more' if then[1:] else ''}." if then else "")
+    quick = {"score": [{"action": f"score:{i['id']}:{i['pain']}", "title": f"Still {i['pain']}"}] + ([{"action": f"score:{i['id']}:{i['pain'] - 1}", "title": f"Better, {i['pain'] - 1}"}] if i["pain"] else []),
+             "check": [{"action": f"fine:{i['id']}", "title": "Still fine"}]}.get(first["kind"])
+    return f"{first['title']} 🩹", body, f"/injuries#{i['id']}", {"actions": quick} if quick else {}
+
+
+BUILD = {"injury": injury, "morning_checkin": morning, "training_reminder": training, "evening_checkin": evening, "week_plan": week_plan}
+USUAL_TIME = {"week_plan": "18:00", "injury": "18:30"}
 
 
 def is_on(key: str, settings: dict[str, Any], now: datetime) -> bool:
     """Planning the week is for Sundays, and on unless it's been switched off."""
     if key == "week_plan":
         return now.weekday() == 6 and settings.get("week_plan_enabled", True)
-    return bool(settings.get(f"{key}_enabled"))
+    return bool(settings.get(f"{key}_enabled", key == "injury"))  # that one only speaks up when there's an injury
 
 
 def time_of(key: str, settings: dict[str, Any]) -> Optional[str]:
-    return settings.get(f"{key}_time") or (WEEK_PLAN_TIME if key == "week_plan" else None)
+    return settings.get(f"{key}_time") or USUAL_TIME.get(key)

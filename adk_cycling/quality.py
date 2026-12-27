@@ -174,11 +174,12 @@ def _wanted(phase: str, kind: str, monday: date, start: date, acts: list[dict], 
 
 
 def plan_week(monday: date, start: date, phase: str, kind: str, acts: list[dict], races: list[dict], can_run: bool, riding: set[str],
-              closed: set[str], late: set[str], days_off: set[str], outlook: dict, work_rides: set = frozenset(), tired: bool = False) -> dict:
+              closed: set[str], late: set[str], days_off: set[str], outlook: dict, work_rides: set = frozenset(), tired: bool = False, hurt: bool = False) -> dict:
     """Decide what the week needs, then try every way of laying it out and keep the best.
     riding: days they cycle to work. closed: days with no time, or that they've made rest.
     late: days after a late night. days_off: weekends and bank holidays. tired: the day
-    before this week was a big one."""
+    before this week was a big one. hurt: an injury has taken the runs out, so there's room
+    for one more strength session (see duathlon.safe_strength for what it becomes)."""
     days = [(monday + timedelta(days=i)).isoformat() for i in range(7)]
     proper = [a for a in acts if a.get("activity_id") not in work_rides]
     race_days = {r["date"] for r in races}
@@ -257,16 +258,16 @@ def plan_week(monday: date, start: date, phase: str, kind: str, acts: list[dict]
     lifted = {str(a["date"])[:10] for a in done if du.sport(a["activity_type"]) == "strength"}
     main, big = {s["date"] for s in out}, {s["date"] for s in out if s["role"] in ("long", "long run", "hard")} | race_days
     empty = [d for d in ahead if d not in main | riding | moved | race_days]
-    for _ in range(du.PHASES[phase]["targets"]["strength"] - did["strength"]):
+    goal = du.PHASES[phase]["targets"]["strength"] + hurt
+    for n in range(did["strength"], goal):
         spots = [d for d in ahead if d not in closed | race_days | lifted and shift(d, 1) not in big and not any(shift(d, n) in lifted for n in (-1, 1))
-                 and (can_run or d != start.isoformat()) and (rested or [x for x in empty if x != d])]
+                 and (rested or [x for x in empty if x != d])]
         if not spots:
             break
         d = min(spots, key=lambda d: (d in empty, d in big, d))
         lifted.add(d)
         empty = [x for x in empty if x != d]
-        title, mins, how = du.SUGGESTIONS["strength"]
-        out.append({"role": "", "kind": "strength", "title": title, "minutes": mins, "how": how, "date": d})
+        out.append({"role": "", "kind": "strength", **du.strength(n, goal, monday), "date": d})
     to_come = lambda k: sum(s["kind"] == k for s in out)
     targets = {k: did[k] + to_come(k) for k in did}
     targets["ride"] += bool({d for d in riding if d >= start.isoformat()}) and not any(d in moved - trained for d in days)

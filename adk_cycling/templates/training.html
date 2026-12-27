@@ -342,7 +342,7 @@
     const w = D.week, KINDS = [['run', 'Runs'], ['ride', 'Rides'], ['brick', 'Bricks'], ['strength', 'Strength']];
     $('root').className = '';
     $('root').innerHTML = `
-      <section class="card"><h2>Today</h2>${sessionRows(D)}<p class="sub" style="margin-top:0.6rem">${esc(D.readiness.headline)}. ${D.body?.legs ? '' : '<a class="link" href="/checkin?t=morning">Check in</a> to adjust this to how you feel.'}</p>${D.injuries.map(i => `<div class="row" style="margin-top:0.7rem"><div>${esc(i.name)}, ${i.pain}/10<small>${esc(i.effect)}</small></div><a class="link" href="/injuries" aria-label="${esc(i.name)}: details">Details</a></div>`).join('')}</section>
+      <section class="card"><h2>Today</h2>${sessionRows(D)}<p class="sub" style="margin-top:0.6rem">${esc(D.readiness.headline)}. ${D.body?.legs ? '' : '<a class="link" href="/checkin?t=morning">Check in</a> to adjust this to how you feel.'}</p>${D.injuries.map(i => `<div class="row" style="margin-top:0.7rem"><div>${esc(i.name)}, ${i.pain}/10. ${esc(i.stage_label)}<small>${esc(i.effect)}</small></div><a class="link" href="/injuries#${i.id}" aria-label="${esc(i.name)}: details">Details</a></div>`).join('')}</section>
       ${D.forecast.length ? `<section class="card"><h2>Riding weather</h2><div class="fc" role="group" aria-label="Pick a day">${D.forecast.map((f, i) => `<button class="f-${f.state}" aria-pressed="${!i}" aria-label="${day(f.date, {weekday: 'long'})}: ${esc(f.text)}"><span>${day(f.date, {weekday: 'short'})}</span><i>${f.icon}</i><b>${f.high == null ? '' : Math.round(f.high) + '°'}</b></button>`).join('')}</div>
         <p class="sub" id="fc-text" role="status" style="margin-top:0.7rem"></p></section>` : ''}
       <section class="card"><h2>This week</h2>

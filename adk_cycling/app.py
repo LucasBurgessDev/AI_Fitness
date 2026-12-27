@@ -577,6 +577,8 @@ async def settings_post(request: Request):
             "training_reminder_time": form.get("training_reminder_time", "17:00"),
             "evening_checkin_enabled": form.get("evening_checkin_enabled") == "true",
             "evening_checkin_time": form.get("evening_checkin_time", "21:00"),
+            "injury_enabled": form.get("injury_enabled") == "true",
+            "injury_time": form.get("injury_time", "18:30"),
             "week_plan_enabled": form.get("week_plan_enabled") == "true",
             "week_plan_time": form.get("week_plan_time", "18:00"),
             "weekly_digest_enabled": form.get("weekly_digest_enabled") == "true",
@@ -818,6 +820,31 @@ async def api_next(request: Request):
 @app.get("/api/injuries")
 async def api_injuries(request: Request):
     _require_session(request)
+    return await _season_json("get_injuries")
+
+
+@app.post("/api/injuries")
+async def api_injuries_update(request: Request):
+    """One tap on an injury card: {do, id, ...}, see injuries.act. do=new starts tracking one.
+    Answers with the whole list, so the page can redraw from it."""
+    _require_session(request)
+    import asyncio
+    import garmin_send
+    import season_data
+    body = await request.json()
+    try:
+        if body.get("do") == "new":
+            change = {k: body.get(k) or "" for k in ("area", "side", "what", "note", "started", "avoid")}
+            await asyncio.to_thread(season_data.save_injury, {**change, "pain": int(body.get("pain") or -1), "status": "active"})
+        else:
+            await asyncio.to_thread(season_data.act_on_injury, str(body.get("do")), body)
+    except (AttributeError, TypeError, ValueError) as exc:
+        ours = type(exc) is ValueError and "literal" not in str(exc) and "isoformat" not in str(exc)
+        raise HTTPException(status_code=400, detail=str(exc) if ours else "Check what you entered and try again.")
+    except Exception as exc:
+        LOGGER.exception("Injury save failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Couldn't save. Nothing was changed.")
+    await asyncio.to_thread(garmin_send.ask)  # it can change today's session
     return await _season_json("get_injuries")
 
 
@@ -2597,6 +2624,7 @@ self.addEventListener('push', e => {
       tag: payload.id || payload.title + new Date().toDateString(),
       renotify: true,
       data: { url: payload.url },
+      actions: payload.actions || [],  // phones that can't show buttons ignore them
     }).then(() => payload.id && fetch('/api/push/seen', {
       // Tells the server it reached the screen. Without this it's sent again.
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: payload.id }),
@@ -2621,7 +2649,13 @@ self.addEventListener('pushsubscriptionchange', e => {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(clients.openWindow(e.notification.data?.url || '/'));
+  const open = () => clients.openWindow(e.notification.data?.url || '/');
+  if (!e.action) return e.waitUntil(open());
+  // An answer about an injury, such as score:<id>:3. If it can't be saved, open the page instead.
+  const [what, id, pain] = e.action.split(':');
+  e.waitUntil(fetch('/api/injuries', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, id, pain }),
+  }).then(r => { if (!r.ok) throw new Error(); }).catch(open));
 });
 """
     return Response(js, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
@@ -2819,7 +2853,7 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
                      "training_reminder": ("Time to move", "Open the app to see today's plan.", "/training"),
                      "evening_checkin": ("Evening check-in 🌙", "How did today go?", "/checkin?t=evening"),
                      "week_plan": ("Plan your week 🗓️", "Cycling to work, dinners, late nights: add them and your training fits around it.", "/training/week")}
-            messages = [(k, plain[k]) for k in due]
+            messages = [(k, plain.get(k)) for k in due]  # nothing to say about an injury without knowing about it
     if now.weekday() == 6 and reminders.get("weekly_digest_enabled") and rules.due(now, reminders.get("weekly_digest_time", "19:00")):
         try:
             messages.append(("weekly_digest", review.notification(await asyncio.to_thread(season_data.get_review))))
@@ -2831,10 +2865,10 @@ async def _send_daily_reminders(email: str, subs: list, private_key: str, remind
     for key, message in messages:
         n, push_id = again.get(key, 0), f"{now.date()}:{email}:{key}"
         if message and await asyncio.to_thread(season_store.claim_once, push_id + (f":{n}" if n else "")):
-            title, body, url = message
+            title, body, url, *more = message
             # Noted first: the phone can answer before this returns.
             await asyncio.to_thread(season_store.note_push, push_id, title=title, tries=n, **({} if n else {"at": now.isoformat(timespec="seconds")}))
-            sent += await asyncio.to_thread(_send_push_to_subs, subs, email, title, body, private_key, url=url, push_id=push_id)
+            sent += await asyncio.to_thread(_send_push_to_subs, subs, email, title, body, private_key, url=url, push_id=push_id, **({"extra": more[0]} if more else {}))
             if n:
                 LOGGER.info("Push not confirmed, sent again (%d): %s", n, push_id)
     return sent
@@ -2910,6 +2944,7 @@ def _send_push_to_subs(
     private_key_pem: str,
     url: str = "/",
     push_id: str = "",
+    extra: dict | None = None,
 ) -> int:
     """Send a push notification to all subscriptions. Returns count of successful sends.
 
@@ -2936,7 +2971,7 @@ def _send_push_to_subs(
                     "endpoint": sub["endpoint"],
                     "keys": {"p256dh": sub["keys"]["p256dh"], "auth": sub["keys"]["auth"]},
                 },
-                data=_json.dumps({"title": title, "body": body, "url": url, "id": push_id}),
+                data=_json.dumps({"title": title, "body": body, "url": url, "id": push_id, **(extra or {})}),
                 vapid_private_key=vapid,
                 vapid_claims={"sub": "mailto:coach@cycling-coach.app"},
                 ttl=PUSH_TTL_SECS,

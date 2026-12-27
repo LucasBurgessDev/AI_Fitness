@@ -8,6 +8,10 @@
   let S, chart;
   const MOVES = [['Split squats', '8 each leg', 'Holds your knees steady when you run on tired legs.'], ['Single-leg deadlifts', '8 each leg', 'Hamstrings and balance.'],
     ['Calf raises', '15 slow', 'Calves take the most load when you add running.'], ['Side plank', '30 sec each side', 'Keeps your hips level on the bike and the run.']];
+  const CORE = [['Dead bugs', '8 each side', 'Lying on your back. Opposite arm and leg, slowly.'], ['Bird dogs', '8 each side', 'On hands and knees. Steadies your lower back.'],
+    ['Side plank', '30 sec each side', 'Keeps your hips level.'], ['Press-ups', '10', 'From your knees is fine.']];
+  const REST = [CORE[0], ['Slow crunches', '12', 'Feet up on a chair if that is kinder.'], ['Seated overhead press', '12', 'Dumbbells or water bottles.']];
+  const routine = (title, moves, note = '') => `<section class="card"><h2>${title}</h2>${moves.map(([n, r, why]) => `<div class="row"><div>${n}<small>${why}</small></div><span class="num">${r}</span></div>`).join('')}${note ? `<p class="sub" style="margin-top:0.6rem">${note}</p>` : ''}</section>`;
   function draw() {
     const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
     if (chart) chart.destroy();
@@ -18,12 +22,13 @@
   }
   window.reloadCharts = () => S && draw();
   api('/api/strength').then(d => {
-    S = d; const left = S.target - S.this_week; $('root').className = '';
+    S = d; const noLegs = S.avoid.includes('strength'), noCore = S.avoid.includes('core'), left = S.target - S.this_week; $('root').className = '';
     $('root').innerHTML = `
       <section class="card"><h2 style="margin-bottom:0.25rem">${!S.target ? 'Nothing needed this week' : left > 0 ? `${left} more this week` : 'Done for this week'}</h2>
         <p class="sub">${S.target ? `${S.this_week} of ${S.target} done. ` : ''}${S.days_since == null ? 'No strength sessions recorded in the last 12 weeks.' : S.days_since ? `Last one was ${S.days_since} day${S.days_since === 1 ? '' : 's'} ago.` : 'You did one today.'} It protects your legs from running and keeps muscle on while you lose weight.</p></section>
-      <section class="card"><h2>The 20-minute routine</h2>${MOVES.map(([n, r, why]) => `<div class="row"><div>${n}<small>${why}</small></div><span class="num">${r}</span></div>`).join('')}
-        <p class="sub" style="margin-top:0.6rem">Three rounds, no equipment needed. Record it as Strength on your watch and it counts here. Skip anything that hurts.</p></section>
+      ${noLegs && noCore ? '<section class="card"><h2>Strength is on hold</h2><p class="sub">Your injury needs both your legs and your core to rest for now.</p></section>'
+        : (noLegs ? '' : routine('Legs, 20 minutes', noCore ? MOVES.slice(0, 3) : MOVES)) + (noCore ? '' : noLegs ? routine('Core, 20 minutes', REST, 'All lying or sitting, so your legs can rest while they heal.') : routine('Core, 20 minutes', CORE))}
+      <p class="sub" style="margin:0 0 1rem">Three rounds. Your plan takes turns between ${noLegs || noCore ? 'legs and core again once you have healed' : 'the two'}. Record it as Strength on your watch and it counts here. Skip anything that hurts.</p>
       <section class="card"><h2>Sessions a week</h2><div style="height:180px"><canvas id="weeks" role="img" aria-label="Strength sessions a week for the last 12 weeks"></canvas></div></section>
       ${S.sessions.length ? `<section class="card"><h2>Recent sessions</h2>${S.sessions.map(s => `<div class="row"><div>${esc(s.title || 'Strength')}<small>${day(s.date)}</small></div><span class="num">${s.minutes} min</span></div>`).join('')}</section>` : ''}`;
     draw();

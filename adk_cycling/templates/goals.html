@@ -5,7 +5,7 @@
 <script src="/static/chart.min.js"></script>
 {% endblock %}
 
-{% block page_style %}{% include "_medals.html" %}{% include "_calendar_prompt.html" %}
+{% block page_style %}{% include "_medals.html" %}{% include "_calendar_prompt.html" %}{% include "_injury_cards.html" %}
 <style>
   .page-main { flex: 1; padding: 1.5rem; max-width: var(--page); margin: 0 auto; width: 100%; overflow-x: clip; }
 
@@ -237,6 +237,8 @@
   <section class="next" id="next" aria-label="Right now" aria-live="polite"></section>
 
   <a class="cu-in" id="catchup" href="/catchup" hidden><span class="cu-pile" aria-hidden="true"><i></i><i id="cu-n"></i></span><span><b id="cu-t"></b><small id="cu-s"></small></span><span aria-hidden="true">›</span></a>
+
+  <div id="hurt" hidden></div>
 
   <section class="calp" id="cal-prompt" aria-label="Calendar" hidden></section>
 
@@ -755,6 +757,7 @@
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const d = await res.json(), n = d.next_race;
     renderNext(d);
+    if (!document.getElementById('hurt').contains(document.activeElement)) InjuryCards.show(document.getElementById('hurt'), InjuryCards.due(d.injuries, d.injuries_watched), () => { nowAt = 0; refreshNow(); });
     const cells = [
       ['/calories', 'Eat today', d.fuel ? d.fuel.kcal.toLocaleString() + ' kcal' : 'Waiting for watch data'],
       [n ? '/race?id=' + encodeURIComponent(n.id) : '/season', n ? n.name : 'Next race', n ? (n.days ? `${n.days} day${n.days === 1 ? '' : 's'} to go` : 'Race day') : 'Add your first'],

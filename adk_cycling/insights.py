@@ -76,6 +76,18 @@ def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict
     elif ready["verdict"] != "rest":
         add(80, "training", "info", "Today's training", "Rest day", "Nothing planned. Rest is when the training turns into fitness.", "/training", "See your week")
 
+    # ── Injuries: how it's going, and any pattern behind it ──
+    for i in day.get("injuries") or []:
+        scores = [r["pain"] for r in i["readings"]][-21:]
+        ask = next((a for a in i["actions"] if a["kind"] in ("stage", "score")), None)
+        add(84, f"injury-{i['id']}", "bad" if i["pain"] >= 6 or i["trend"] == "worse" else "good" if i["trend"] == "easing" else "warn", f"{i['name']}, day {i['days'] + 1}",
+            ask["title"] if ask else i["stage_label"], (ask["why"] + " " if ask else "") + i["effect"], "/injuries", "Open it", str(i["pain"]), "out of 10", scores)
+    # New ones lead. The rest take turns, so they aren't nagged about daily.
+    known = day.get("injury_trends") or []
+    slow = [t for t in known if not t["fresh"]]
+    for t in [t for t in known if t["fresh"]][:2] + ([slow[turn % len(slow)]] if slow else []):
+        add(88 if t["fresh"] else 59 if turn % 2 else 22, f"injury-{t['key']}", t["tone"], "A pattern in your injuries", t["title"], t["text"], "/injuries", "See the history")
+
     # ── Recovery drifting over the week ──
     for key, label, unit, off, better in (("rhr", "Resting heart rate", "bpm", lambda a, b: a - b >= 3, lambda a, b: b - a >= 3),
                                           ("hrv_avg", "Heart rate variability", "ms", lambda a, b: a < 0.92 * b, lambda a, b: a > 1.08 * b)):

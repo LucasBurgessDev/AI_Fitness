@@ -61,9 +61,15 @@ def _step(order: int, kind: tuple[int, str], end: tuple[int, str], value: float,
 
 
 WARM, COOL, MAIN, EASE, REST, TIME, REPS = (1, "warmup"), (2, "cooldown"), (3, "interval"), (4, "recovery"), (5, "rest"), (2, "time"), (10, "reps")
-# The routine on the Strength page. Reps are both legs together.
-ROUTINE = [("LUNGE", REPS, 16, "Split squats, 8 each leg"), ("DEADLIFT", REPS, 16, "Single-leg deadlifts, 8 each leg, no weight"),
-           ("CALF_RAISE", REPS, 15, "Calf raises, slow"), ("PLANK", TIME, 60, "Side plank, 30 seconds each side")]
+# The routines on the Strength page, by duathlon.ROUTINES. Reps are both legs together.
+_LEGS = [("LUNGE", REPS, 16, "Split squats, 8 each leg"), ("DEADLIFT", REPS, 16, "Single-leg deadlifts, 8 each leg, no weight"),
+         ("CALF_RAISE", REPS, 15, "Calf raises, slow")]
+_PLANK, _BUGS = ("PLANK", TIME, 60, "Side plank, 30 seconds each side"), ("HIP_STABILITY", REPS, 16, "Dead bugs, 8 each side")
+ROUTINES = {
+    "legs": [*_LEGS, _PLANK], "legs_only": _LEGS,
+    "core": [_BUGS, ("HIP_STABILITY", REPS, 16, "Bird dogs, 8 each side"), _PLANK, ("PUSH_UP", REPS, 10, "Press-ups, from your knees if you like")],
+    "core_only": [_BUGS, ("CRUNCH", REPS, 12, "Slow crunches"), ("SHOULDER_PRESS", REPS, 12, "Overhead press, sitting down")],
+}
 
 
 def _repeat(order: int, times: int, steps: list[dict], **more: Any) -> dict:
@@ -78,7 +84,7 @@ def workout(s: dict, heart: Optional[dict[str, tuple[int, int]]]) -> dict:
     sport = {"sportTypeId": sport_id, "sportTypeKey": key, "displayOrder": sport_id}
     m = s["minutes"]
     if s["kind"] == "strength":
-        steps = [_step(i + 2, MAIN, end, n, text, category=cat, exerciseName="") for i, (cat, end, n, text) in enumerate(ROUTINE)]
+        steps = [_step(i + 2, MAIN, end, n, text, category=cat, exerciseName="") for i, (cat, end, n, text) in enumerate(ROUTINES[s.get("focus") or "legs"])]
         steps.append(_step(len(steps) + 2, REST, TIME, 60, "Breathe"))
         steps = [_repeat(1, 3, steps)]
     elif s.get("work"):

@@ -38,6 +38,8 @@ def kind_of(title: str, session_id: str = "") -> Optional[str]:
     if m:
         return m[1]
     t = title.lower().strip()
+    if t.startswith("core strength"):
+        return "strength"
     if t.startswith(("strength", "brick")):
         return t.split()[0].strip(",:")
     m = re.match(r"(?:easy|long|steady|hard) (?:cycle )?(run|ride)\b", t)
@@ -50,11 +52,16 @@ def looks_like_training(title: str) -> Optional[str]:
     """The sport of an event nobody noted, going by its name. Looser than kind_of, since
     the coach used to name them freely, but "Ride to the airport" still isn't one."""
     t = title.lower()
-    m = re.search(r"\b(run|ride|cycle|cycling|strength|brick)\b", t)
+    m = re.search(r"\b(run|ride|cycle|cycling|strength|brick|core|gym)\b", t)
     if kind_of(title) or not m:
         return kind_of(title)
     word = r"\b(easy|long|steady|hard|endurance|recovery|tempo|threshold|intervals?|sweet ?spot|vo2|z[1-5]|zone|aerobic|anaerobic|sprints?|session|training|workout|turbo|zwift)\b"
-    return {"cycle": "ride", "cycling": "ride"}.get(m[1], m[1]) if re.search(word, t) else None
+    return {"cycle": "ride", "cycling": "ride", "core": "strength", "gym": "strength"}.get(m[1], m[1]) if re.search(word, t) else None
+
+
+def sport_of(title: str, session_id: str = "") -> Optional[str]:
+    """For an event that's about to be added: the session's sport, or the title's."""
+    return kind_of(title, session_id) or looks_like_training(title)
 
 
 def _base(title: str) -> str:
@@ -95,8 +102,12 @@ def pair_up(events: list[dict], sessions: list[dict]) -> tuple[list[tuple[dict, 
     away = lambda e, s: abs((du._d(e["date"]) - du._d(s["date"])).days)
     tests = [lambda e, s: e["session"] and e["session"] == s["id"] and e["kind"] == s["kind"],
              lambda e, s: e["kind"] == s["kind"] and e["date"] == s["date"],
-             lambda e, s: e["kind"] == s["kind"] and away(e, s) <= NEAR_DAYS,
-             lambda e, s: e["date"] == s["date"]]  # a run swapped for a ride
+             # One with no session behind it only stands for something in its own week, and
+             # strength they agreed with the coach stays on its day: the plan moves to match.
+             lambda e, s: e["kind"] == s["kind"] and away(e, s) <= NEAR_DAYS
+             and bool(e["session"] or e["kind"] != "strength" and arrange.monday_of(du._d(e["date"])) == arrange.monday_of(du._d(s["date"]))),
+             # A run swapped for a ride. Strength shares days with both, so it's never the swap.
+             lambda e, s: e["date"] == s["date"] and "strength" not in (e["kind"], s["kind"])]
     for test in tests:
         for _, i, j in sorted((away(e, s), i, j) for i, e in enumerate(ev) for j, s in enumerate(ss) if test(e, s)):
             if ev[i] is not None and ss[j] is not None:
@@ -115,7 +126,7 @@ def _offered(rows: list[dict], skip: list[str]) -> list[dict]:
 
 
 def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[str], gone: list[dict],
-            busy: dict[str, list[tuple[str, int, int]]], skip: list[str], loose: Optional[list[dict]] = None, fill: Optional[date] = None) -> list[dict]:
+            busy: dict[str, list[tuple[str, int, int]]], skip: list[str], loose: Optional[list[dict]] = None, fill: Optional[date] = None, ruled_out: set[str] = frozenset()) -> list[dict]:
     """What the calendar needs to match the plan, one row each.
 
     events: the app's, as they are in Google. sessions: still to do, as shown today.
@@ -123,7 +134,9 @@ def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[s
     busy: {date: [(event id, start, end)]} in minutes, everything in their calendar.
     loose: training in their calendar that the app has no note of.
     fill: the Monday of a week they've asked to add. Only what that week is missing comes back,
-    including anything they turned down or deleted before."""
+    including anything they turned down or deleted before.
+    ruled_out: sports an injury has stopped. Otherwise something the coach put in the
+    calendar without a session behind it is offered to the plan, not taken away."""
     today, clock = now.date().isoformat(), now.hour * 60 + now.minute
     last = (arrange.monday_of(now.date()) + timedelta(days=13)).isoformat()  # as far as the plan goes
     # Today's are settled once they're done or have started.
@@ -153,11 +166,11 @@ def changes(now: datetime, events: list[dict], sessions: list[dict], done: set[s
         moved, other = e["date"] != s["date"], e["kind"] != s["kind"] or _base(e["title"]) != _base(s["title"])
         if moved or other or (s["minutes"] and abs(e["minutes"] - s["minutes"]) >= SAME_LENGTH):
             rows.append({"op": "move" if moved else "change", "event": e, "to": s, "renamed": other})
-    rows += [{"op": "remove", "event": e, "to": None} for e in spare]
+    rows += [{"op": "remove" if e["session"] or e["kind"] in ruled_out or e["date"] == today and e["kind"] != "strength" else "adopt", "event": e, "to": None} for e in spare]
     rows += [{"op": "remove", "event": e, "to": None, "unsure": True} for e in old]
     rows = _offered(rows, skip)
     # Only fill gaps in a week they keep in their calendar, and only when it's changing anyway.
-    changing = {arrange.monday_of(du._d(d)) for r in rows for d in (r["event"]["date"], (r["to"] or r["event"])["date"])}
+    changing = {arrange.monday_of(du._d(d)) for r in rows if r["op"] != "adopt" for d in (r["event"]["date"], (r["to"] or r["event"])["date"])}
     deleted = {(g["date"], g["kind"]) for g in gone}
     rows += [{"op": "add", "event": None, "to": s} for s in new
              if (w := arrange.monday_of(du._d(s["date"]))) in changing and weeks.get(w, 0) >= 2 and s["date"] > today and (s["date"], s["kind"]) not in deleted]
@@ -190,6 +203,8 @@ def shown(r: dict) -> dict:
     day = lambda iso: du._d(iso).strftime("%a %-d %b")
     if r["op"] == "remove":
         text = f"Take off {day(e['date'])}, {e['start']}. " + ("Looks like old training that isn't in your plan" if r.get("unsure") else "No longer in your plan")
+    elif r["op"] == "adopt":
+        text = f"{day(e['date'])}, {e['start']}. In your calendar but not your plan. Add it to the plan"
     elif r["op"] == "add":
         text = f"Add to {day(s['date'])}"
     elif r["op"] == "move":
@@ -334,8 +349,10 @@ def _work_out(email: str, next_week: bool = False) -> list[dict]:
         loose = []
         events = [e for e in events if not e["session"].startswith("garmin-")]
     todo, done = _plan_rows(day)
+    no = set((day.get("readiness") or {}).get("avoid") or [])
+    ruled_out = (no & {"run", "ride"}) | ({"brick"} if no & {"run", "ride"} else set()) | ({"strength"} if {"strength", "core"} <= no else set())
     return changes(now, events, todo, done, gone, busy, known["skip"], [e for e in loose if e["id"] not in known["events"]],
-                   first + timedelta(days=7) if next_week else None)
+                   first + timedelta(days=7) if next_week else None, ruled_out)
 
 
 def pending(email: str, next_week: bool = False) -> dict[str, Any]:
@@ -365,6 +382,7 @@ def apply(email: str, accepted: dict[str, str], turned_down: list[str], next_wee
     plan as it is now, and refuses if that's no longer what they agreed to."""
     import calendar_store
     import requests
+    import season_data
     import season_store
     season_store.invalidate_cache()
     rows = {r["id"]: r for r in _work_out(email, next_week)}
@@ -383,6 +401,10 @@ def apply(email: str, accepted: dict[str, str], turned_down: list[str], next_wee
                         if exc.response.status_code not in (404, 410):  # already gone
                             raise
                     off.append(e["id"])
+                    continue
+                if r["op"] == "adopt":
+                    s = season_data.put_in_plan(e["title"].split(",")[0], e["kind"], e["date"], e["minutes"], taken={k["session"] for k in keep.values()})
+                    keep[e["id"]] = _entry(e["kind"], e["date"], s["id"], e["cal"], e["cal_name"])
                     continue
                 at = start if r["op"] in ("move", "add") and start else r["start"]
                 begins = datetime.fromisoformat(f"{s['date']}T{at}:00")

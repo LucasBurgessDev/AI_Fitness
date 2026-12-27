@@ -40,8 +40,8 @@ def test_nothing_to_ask_when_it_matches():
 
 
 def test_a_new_week_moves_what_is_there_and_fills_the_gap():
-    events = [ev("a", "2026-12-28", "10:00", "Strength, 20 min", 20, "strength"), ev("b", "2026-12-29", "17:30", "Easy ride, 50 min", 50, "ride"),
-              ev("c", "2026-12-30", "17:30", "Strength, 20 min", 20, "strength"), ev("d", "2026-12-31", "12:30", "Easy run, 30 min", 30, "run")]
+    events = [ev("a", "2026-12-28", "10:00", "Strength, 20 min", 20, "strength", "app-2026-12-28-strength"), ev("b", "2026-12-29", "17:30", "Easy ride, 50 min", 50, "ride"),
+              ev("c", "2026-12-30", "17:30", "Strength, 20 min", 20, "strength", "app-2026-12-30-strength"), ev("d", "2026-12-31", "12:30", "Easy run, 30 min", 30, "run")]
     plan = [RUN, se("2026-12-29", "strength", "Strength, 20 min", 20), se("2026-12-30", "ride", "Easy ride", 50),
             se("2026-12-31", "run", "Easy run", 30), se("2026-12-31", "strength", "Strength, 20 min", 20)]
     got = {(r["op"], r["to"]["kind"], r["to"]["date"], r["start"]) for r in diff(events, plan)}
@@ -233,6 +233,9 @@ def test_no_calendar_no_prompt(app, monkeypatch):
 def test_adding_from_the_chat_is_noted(app, monkeypatch):
     import coach_actions as ca
     monkeypatch.setattr(calendar_store, "create_event_for_session", lambda *a, event_id="", **k: {"ok": True, "event_id": event_id})
+    import season_data
+    s = {"id": "app-2026-12-31-run", "date": "2026-12-31", "kind": "run", "title": "Easy run", "minutes": 30, "how": ""}
+    monkeypatch.setattr(season_data, "fit_event", lambda *a: {"session": s, "changes": []})
     offer = ca.offer_calendar("Easy run", "2026-12-31", "12:30", 30, session_id="app-2026-12-31-run")
     ca.run(ME, offer)
     ca.run(ME, ca.offer_calendar("Dinner", "2026-12-31", "19:30", 90))
