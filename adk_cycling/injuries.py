@@ -8,8 +8,8 @@ stands until there's a newer one, so a sore knee nobody mentions on Tuesday is s
 sore knee on Tuesday.
 
 The way through:
-  settle   calm it down. Whatever hurts is left out of the plan
-  rebuild  strength work. Running still waits
+  settle   calm it down. Whatever hurts is left out of the plan; for a leg, strength is core only
+  rebuild  leg strength comes back. Running still waits
   return   run-walks that get longer, a step at a time
   healed   then four weeks of watching, in case it comes back
 One that never got bad enough to stop running goes from settle straight to healed. The app
@@ -143,14 +143,16 @@ def next_stage(i: dict, runs: set[str], today: date) -> Optional[dict[str, Any]]
 
 
 def avoid(items: list[dict]) -> list[str]:
-    """What to leave out of training for now. The strength routine is mostly legs, so it
-    waits until a leg has settled."""
+    """What to leave out of training for now. "strength" is leg work and "core" is core and
+    arms, so a sore leg still leaves core sessions, see duathlon.safe_strength."""
     out: set[str] = set()
     for i in active(items):
         out |= set(i.get("avoid") or [])
         sore = i["area"] in du.LOWER_LIMB and pain(i) >= NO_RUN_PAIN
         if sore or "return" in path(i) and stage(i) != "return":
             out |= {"run", "strength"} if sore or stage(i) == "settle" else {"run"}
+        if pain(i) >= NO_RUN_PAIN:
+            out |= du.UPPER.get(i["area"], set())
     return sorted(out)
 
 
@@ -368,14 +370,17 @@ def effect(i: dict) -> str:
     told, score, way, now = i.get("avoid") or [], pain(i), path(i), stage(i)
     leg = i["area"] in du.LOWER_LIMB
     if score >= 6:
-        return "No training until this eases." + (" No running or leg strength in your plan either." if "return" in way else "")
+        return "No running or riding until this eases. Core work is fine if it doesn't hurt." if leg else "No training until this eases."
     if now == "return":
         return f"Running is paused until it's {NO_RUN_PAIN - 1} or below." if leg and score >= NO_RUN_PAIN else "Your runs are short run-walks for now, a step at a time."
     no_ride = "No riding in your plan until you say it's fine again."
     if "return" in way:
-        runs = ("No running or leg strength in your plan while it settles." if now == "settle" or leg and score >= NO_RUN_PAIN
+        runs = ("No running while it settles, and strength days are core only." if now == "settle" or leg and score >= NO_RUN_PAIN
                 else "Strength is back in your plan. Running waits for the next stage.")
         return f"{runs} {no_ride if 'ride' in told else 'Easy riding only, if it is pain-free.' if now == 'settle' else ''}".strip()
+    lift = {"back": "No strength work", "neck": "Strength days are legs only", "shoulder": "Strength days are legs only"}.get(i["area"])
+    if lift and score >= NO_RUN_PAIN:
+        return f"{lift} until it's {NO_RUN_PAIN - 1} or below. " + (no_ride if "ride" in told else "The rest of your plan carries on.")
     return no_ride if "ride" in told else "Your plan carries on as normal. Stop if it gets worse."
 
 

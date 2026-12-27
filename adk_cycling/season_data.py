@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Optional
 
 import arrange
 import duathlon as du
@@ -329,6 +329,7 @@ def get_week_plan() -> dict[str, Any]:
     outlook, trainer = _outlook()
     weeks = arrange.build(today, x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], life, outlook)
     todo = arrange.upcoming(today, x["plan"], weeks)
+    on_today = {s.get("id"): s for s in du.adapt_sessions([s for s in todo if s["date"] == today.isoformat()], x["ready"])}
     shown = {s["id"]: s for s in arrange.with_weather(todo, outlook, today, trainer)}
     work = du.commute_ids(x["acts"], life["commute_days"])
     races = {r["date"]: r["name"] for r in x["season"]["races"]}
@@ -339,6 +340,8 @@ def get_week_plan() -> dict[str, Any]:
         row: dict[str, Any] = {"date": iso, "day": f"{d:%A}", "week": "this" if iso < weeks[1]["monday"] else "next"}
         row["sessions"] = [{"id": s["id"], "title": s["title"], "sport": arrange.kind_of(s), "minutes": arrange.mins_of(s) or None,
                             "from": "app" if "kind" in s else "Garmin", **({"big": True} if arrange.is_big(s) else {}),
+                            **({"held_back_today": x["ready"]["headline"]} if iso == today.isoformat() and s["id"] not in on_today else {}),
+                            **({"why": s["note"]} if s.get("was") and s.get("note") else {}),
                             **({"weather_note": shown[s["id"]]["note"]} if shown[s["id"]].get("weather") else {})} for s in todo if s["date"] == iso]
         row |= {k: v for k, v in {"cycling_to_work": arrange.commutes(d, life), "event": arrange.event(d, life), "race": races.get(iso),
                                   "bank_holiday": d in arrange.bank_holidays(d.year),
@@ -363,13 +366,53 @@ def propose_week(changes: list[dict]) -> dict[str, Any]:
             "base": arrange.fingerprint(was, x["life"]), "plan_was": x["plan"]}
 
 
-def save_week(changes: list[dict], base: str) -> None:
-    """Make the changes, but only to the week they were offered for."""
+def fit_event(title: str, kind: str, day: str, minutes: int, session_id: str = "", taken: set[str] = frozenset()) -> Optional[dict[str, Any]]:
+    """A training session about to go in the calendar, as the plan has or would have it:
+    {session, changes}. The changes put it in the plan first, so the two always agree.
+    None when it's further off than the plan goes. Raises ValueError if it isn't safe.
+    taken: sessions that already have an event, besides the ones noted in the store."""
+    x = _week_inputs()
+    if date.fromisoformat(day) > arrange.monday_of(x["today"]) + timedelta(days=13):
+        return None
+    outlook, _trainer = _outlook()
+    todo = arrange.upcoming(x["today"], x["plan"], arrange.build(x["today"], x["plan"], x["acts"], x["season"]["races"], x["ready"]["can_run"], x["life"], outlook))
+    s = next((s for s in todo if session_id and s["id"] == session_id), None) or next((s for s in todo if s["date"] == day and arrange.kind_of(s) == kind), None)
+    if not s and kind == "strength":
+        # It counts as one of the week's, so the nearest one the app placed makes way for it.
+        used = taken | {e.get("session") for e in ((x["season"].get("calendar") or {}).get("events") or {}).values()}
+        week, core = arrange.monday_of(date.fromisoformat(day)), bool(arrange.CORE.search(title))
+        s = min((s for s in todo if s["id"].startswith("app-") and arrange.kind_of(s) == "strength" and s["id"] not in used
+                 and arrange.monday_of(du._d(s["date"])) == week and (not core or str(s.get("focus")).startswith("core"))),
+                key=lambda s: abs((du._d(s["date"]) - date.fromisoformat(day)).days), default=None)
+    resize = {"minutes": minutes} if s and abs(arrange.mins_of(s) - minutes) >= 10 else {}
+    if s and s["date"] == day and not resize:
+        return {"session": s, "changes": []}
+    change = {"action": "add", "sport": kind, "date": day, "minutes": minutes, "title": title} if not s else \
+        {"action": "move" if s["date"] != day else "change", "session_id": s["id"], "date": day, **resize}
+    before = {t["id"] for t in todo}
+    after = propose_week([change])
+    after, warnings = after["sessions"], after["warnings"]
+    got = next((t for t in after if (t["id"] == s["id"] if s else t["id"] not in before and t["date"] == day)), None)
+    if not got:
+        raise ValueError("The injury they're tracking rules that out for now.")
+    return {"session": got, "changes": [change], "warnings": warnings}
+
+
+def put_in_plan(title: str, kind: str, day: str, minutes: int, session_id: str = "", taken: set[str] = frozenset()) -> Optional[dict]:
+    """Make sure the plan has this session, and return it as the plan has it."""
+    fit = fit_event(title, kind, day, minutes, session_id, taken)
+    if fit and fit["changes"]:
+        save_week(fit["changes"])
+    return fit and fit["session"]
+
+
+def save_week(changes: list[dict], base: str = "") -> None:
+    """Make the changes, but only to the week they were offered for, when `base` says which."""
     import plan_store
     plan_store.invalidate_cache()
     season_store.invalidate_cache()
     new = propose_week(changes)
-    if new["base"] != base:
+    if base and new["base"] != base:
         raise ValueError("Your week has changed since this was offered. Ask your coach again.")
     old_plan = plan_store.load() if new["plan"] != new["plan_was"] else None
     if old_plan:
@@ -424,7 +467,7 @@ def get_week_setup(which: str, changes: list[dict]) -> dict[str, Any]:
 
 def save_week_setup(which: str, changes: list[dict], base: str) -> None:
     if changes:
-        save_week(changes, base)
+        save_week(changes, base or "none")
     monday = arrange.monday_of(today_local()) + timedelta(days=7 * (which == "next"))
     season_store.update(lambda data: _note_planned(data, monday.isoformat()))
 
@@ -623,6 +666,7 @@ def get_strength() -> dict[str, Any]:
     last = max((str(a["date"])[:10] for a in acts), default=None)
     return {
         "target": du.PHASES[phase]["targets"]["strength"],
+        "avoid": injuries.avoid(season_store.load().get("injuries") or []),
         "phase": du.PHASES[phase]["label"],
         "weeks": weeks,
         "this_week": weeks[-1]["n"],

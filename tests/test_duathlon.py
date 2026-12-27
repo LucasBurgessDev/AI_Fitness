@@ -164,11 +164,11 @@ def test_strength_does_not_make_a_big_day_and_real_calories_win():
 
 def test_todays_list_agrees_with_the_verdict():
     plan = [session(TODAY), session(TODAY, "cross_train", "strength", 20)]
-    adapt = lambda verdict, can_run: du.adapt_sessions(plan, {"verdict": verdict, "can_run": can_run})
+    adapt = lambda verdict, can_run: du.adapt_sessions(plan, {"verdict": verdict, "can_run": can_run, "tired": verdict == "rest", "strength_avoid": [] if can_run else ["strength"]})
     assert adapt("go", True) == plan
     assert adapt("rest", False) == []
     swapped = adapt("swap", False)
-    assert [s["kind"] for s in swapped] == ["ride"] and plan[0]["title"] == "long_run"
+    assert swapped[0]["kind"] == "ride" and swapped[1]["title"] == "Core strength" and len(swapped) == 2 and plan[0]["title"] == "long_run"
     eased = adapt("ease", True)[0]
     assert eased["title"] == "Easy run" and eased["target_duration_min"] == 30
     done = [{**plan[0], "status": "completed"}]

@@ -97,6 +97,8 @@ def shared(monkeypatch):
     monkeypatch.setattr(cs, "call", call)
     monkeypatch.setattr(cs, "_lists", {})
     monkeypatch.setattr(cs, "default_calendar", lambda: dict(cs.MAIN))
+    import season_data
+    monkeypatch.setattr(season_data, "fit_event", lambda *a: None)
     return sent
 
 

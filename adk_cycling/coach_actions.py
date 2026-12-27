@@ -42,7 +42,21 @@ def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: s
     day, start = date.fromisoformat(day).isoformat(), time.fromisoformat(start_time).strftime("%H:%M")
     if not 5 <= int(minutes) <= 720:
         raise ValueError("minutes must be between 5 and 720.")
-    plan_id = session_id  # so the event can follow the session when the plan changes
+    import calendar_sync
+    import season_data
+    plan_id, sport, also = session_id, calendar_sync.sport_of(title, session_id), ""  # the event follows this session when the plan changes
+    warn: list[str] = []
+    if sport:
+        # Training goes in the plan too, and the event is worded the way the plan has it.
+        fit = season_data.fit_event(title, sport, day, int(minutes), session_id)
+        if fit:
+            s, warn = fit["session"], fit.get("warnings", [])[:3]
+            title, minutes, notes = s["title"], arrange.mins_of(s) or minutes, notes or s.get("how") or ""
+            # Unless they named the session, it's picked again on the tap: two offers can be open at once.
+            plan_id = plan_id if plan_id == s["id"] else ""
+            also = {"add": ". Goes in your plan too", "move": ". Moves it in your plan too", "change": ". Changes it in your plan too"}[fit["changes"][0]["action"]] if fit["changes"] else ""
+        else:
+            plan_id = sport = ""
     if session_id.startswith(("app-", "you-")):
         session_id = ""  # only Garmin sessions keep the event's id themselves
     if session_id:
@@ -52,10 +66,13 @@ def offer_calendar(title: str, day: str, start_time: str, minutes: int, notes: s
     except calendar_store.NotConnected:
         raise ValueError("Their calendar isn't connected. They need to sign out and back in.")
     main = cal["id"] == calendar_store.MAIN["id"]
-    return _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min" + ("" if main else f", on {cal['name']}"),
+    card = _offer("calendar", title[:120], f"{_nice(day)}, {start}, {int(minutes)} min" + ("" if main else f", on {cal['name']}") + also,
                   "Add to calendar" if main or len(cal["name"]) > 24 else f"Add to {cal['name']}",
-                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id, "plan_id": plan_id,
+                  {"title": title[:120], "day": day, "start_time": start, "minutes": int(minutes), "notes": notes[:1000], "session_id": session_id, "plan_id": plan_id, "sport": sport or "",
                    "calendar_id": cal["id"], "calendar_name": "" if main else cal["name"]})
+    if warn:
+        card["warnings"] = warn
+    return card
 
 
 def offer_week_changes(summary: str, changes: list[dict]) -> dict:
@@ -172,6 +189,13 @@ def run(email: str, action: dict) -> str:
     if kind == "calendar":
         import calendar_store
         import plan_store
+        if a.get("sport"):  # the plan first: if the calendar then fails, trying again finds it there
+            import garmin_send
+            import season_data
+            s = season_data.put_in_plan(a["title"], a["sport"], a["day"], a["minutes"], a.get("plan_id") or "")
+            if s:
+                a = {**a, "title": s["title"], "minutes": arrange.mins_of(s) or a["minutes"], "plan_id": s["id"]}
+                garmin_send.ask()
         r = calendar_store.create_event_for_session(email, {"title": a["title"], "date": a["day"], "target_duration_min": a["minutes"], "note": a["notes"]},
                                                     start_time=a["start_time"], event_id=action["id"], calendar_id=a.get("calendar_id") or "primary")
         where = a.get("calendar_name") or "your calendar"
@@ -182,7 +206,7 @@ def run(email: str, action: dict) -> str:
         if not r.get("ok"):
             raise ValueError("Google Calendar didn't accept that. Try again.")
         import calendar_sync
-        calendar_sync.record(r["event_id"], a["title"], a["day"], a.get("plan_id") or a.get("session_id") or "", a.get("calendar_id") or "", a.get("calendar_name") or "")
+        calendar_sync.record(r["event_id"], a["title"], a["day"], a.get("plan_id") or a.get("session_id") or "", a.get("calendar_id") or "", a.get("calendar_name") or "", a.get("sport") or "")
         if a.get("session_id"):
             try:
                 plan = plan_store.load()
@@ -238,7 +262,8 @@ def run(email: str, action: dict) -> str:
             return "Removed"
         if a.get("status") == "healed":
             return "Healed" + (". Something else is still keeping running out of your plan" if "run" in saved["avoid"] else "")
-        return "Saved" + (". Runs are out of your plan for now" if "run" in saved["avoid"] else "")
+        out = saved["avoid"]
+        return "Saved" + (". Runs are out of your plan for now" if "run" in out else "") + (", and strength is core only" if "run" in out and "strength" in out and "core" not in out else "")
     if kind == "sore_spot":  # offers from before injuries were tracked
         import season_data
         import season_store

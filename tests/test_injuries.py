@@ -67,7 +67,7 @@ def test_the_last_score_stands_until_there_is_a_new_one():
 
 
 def test_what_an_injury_rules_out():
-    assert inj.avoid(hurt(4)) == ["run", "strength"] and inj.avoid(hurt(3)) == [] and inj.avoid(hurt(5, "shoulder")) == []
+    assert inj.avoid(hurt(4)) == ["run", "strength"] and inj.avoid(hurt(3)) == [] and inj.avoid(hurt(5, "shoulder")) == ["core"] and inj.avoid(hurt(5, "back")) == ["core", "strength"]
     told = hurt(0, avoid="run")
     assert "run" in inj.avoid(told) and inj.avoid(hurt(-1, items=told, avoid="none")) == []
     log = inj.carried({}, told, SUN)
@@ -80,7 +80,7 @@ def test_what_an_injury_rules_out():
 
 def test_both_weeks_leave_out_what_hurts():
     assert {"run", "ride"} <= kinds()
-    assert kinds(["run", "strength"]) == {"ride"}
+    assert kinds(["run", "strength"]) == {"ride", "strength"} and kinds(["core", "run", "strength"]) == {"ride"}
     assert not kinds(["ride"]) & {"ride", "brick"} and not ar.commutes(MON, {**LIFE, "avoid": ["ride"]})
 
 

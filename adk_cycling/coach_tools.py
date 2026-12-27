@@ -79,6 +79,8 @@ async def show_card(name: str, detail: str = "") -> dict:
 def calendar_offer(email: str) -> Callable:
     async def offer_calendar_event(title: str, date: str, start_time: str, minutes: int, notes: str = "", session_id: str = "", calendar: str = "") -> dict:
         """Offer to put something in Google Calendar. The user taps a button to confirm.
+        A run, ride, brick or strength session goes in the training plan in the same tap, and
+        moves there if it's on another day, so don't also offer it with offer_week_changes.
         Check list_calendar_events first so it doesn't clash.
 
         Args:
@@ -101,7 +103,7 @@ class Change(BaseModel):
     date: str = Field(default="", description="YYYY-MM-DD. Where a session moves to, or the day the change is about. Not needed for change and remove")
     minutes: int = Field(default=0, description="New length for move, change or add. 0 keeps it as it is")
     title: str = Field(default="", description="A new name for a session, or the name of an event such as 'Dinner out'")
-    sport: str = Field(default="", description="For add: run, ride, strength or brick")
+    sport: str = Field(default="", description="For add: run, ride, strength (legs), core or brick")
     where: str = Field(default="", description="For rides: indoors or outside, when they have said which they want")
     event: str = Field(default="", description="For event: big_meal, late_night, busy (no time to train), away (no training or commuting), other, or none to clear it")
 

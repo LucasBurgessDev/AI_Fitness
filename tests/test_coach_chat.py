@@ -43,6 +43,7 @@ def test_offers_that_cannot_work_say_why(plan):
 def test_a_calendar_that_is_not_connected_is_not_reported_as_done(monkeypatch):
     import calendar_store
     monkeypatch.setattr(calendar_store, "create_event_for_session", lambda *a, **k: {"ok": False, "not_connected": True})
+    monkeypatch.setattr(season_data, "fit_event", lambda *a: None)
     with pytest.raises(ValueError, match="isn't connected"):
         ca.run("me@example.com", ca.offer_calendar("Easy run", "2026-12-26", "09:00", 30))
 

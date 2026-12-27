@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -27,6 +28,7 @@ import race_ready
 EVENTS = {"big_meal": "Big meal", "late_night": "Late night", "busy": "No time to train", "away": "Away", "other": "Plans"}
 NO_TRAINING = {"busy", "away"}
 SPORTS = ("run", "ride", "strength", "brick")
+CORE = re.compile(r"\b(core|abs|upper)\b", re.I)
 BIG_MINUTES = 75
 AHEAD_DAYS = 60       # how far off a dinner or a day without the commute can be
 INDOOR_SHARE = 0.8    # ASSUMPTION: no coasting or junctions, so an indoor hour does a bit more
@@ -72,21 +74,32 @@ def event(d: date, life: dict) -> Optional[dict]:
     return ((life.get("days") or {}).get(d.isoformat()) or {}).get("event")
 
 
+def _asked(s: dict) -> dict:
+    """A session as it was before an injury changed it, on the day it's on now."""
+    return {**s["was"], "id": s["id"], "date": s["date"]} if s.get("was") else s
+
+
 def _around(sessions: list[dict], life: dict, steps: list) -> list[dict]:
-    """Fit the week to an injury. What it rules out goes, and a run becomes an easy ride if
-    riding is fine. Coming back to running, each run takes the next of `steps`, which is
-    used up as it goes so the second week carries on from the first."""
+    """Fit the week to an injury. What it rules out goes, a run becomes an easy ride if
+    riding is fine, and strength becomes whichever kind is safe. Coming back to running,
+    each run takes the next of `steps`, which is used up as it goes so the second week
+    carries on from the first. `was` keeps the original, so a week that's saved like this
+    goes back to normal once it heals."""
     out, avoid, back = [], set(life.get("avoid") or []), bool(life.get("run_walk"))
     for s in sorted(sessions, key=lambda s: s["date"]):
-        needs = {"run", "ride"} if s["kind"] == "brick" else {s["kind"]}
-        if s["kind"] == "ride" and life.get("gentle") and s.get("work"):
-            s = quality.plain(s)
-        if needs & avoid or back and s["kind"] == "brick":
+        needs, was = {"run", "ride"} if s["kind"] == "brick" else {s["kind"]}, {"was": s}
+        if s["kind"] == "strength":
+            safe = du.safe_strength(s, avoid)
+            if safe:
+                out.append(s if safe is s else {**safe, **was})
+        elif needs & avoid or back and s["kind"] == "brick":
             if "run" in needs and "ride" not in avoid and not any(x["kind"] in ("ride", "brick") and x["date"] == s["date"] for x in sessions if x is not s):
-                out.append({**quality.plain({**s, "kind": "ride"}), "note": f"Instead of: {s['title']}. Only if it's pain-free."})
+                out.append({**quality.plain({**s, "kind": "ride"}), "note": f"Instead of: {s['title']}. Only if it's pain-free.", **was})
         elif s["kind"] == "run" and back:
             title, minutes, how = steps.pop(0) if len(steps) > 1 else steps[0]
-            out.append({**quality.plain(s), "title": title, "minutes": minutes, "how": f"{how} Stop if it hurts more than 3 out of 10."})
+            out.append({**quality.plain(s), "title": title, "minutes": minutes, "how": f"{how} Stop if it hurts more than 3 out of 10.", **was})
+        elif s["kind"] == "ride" and life.get("gentle") and s.get("work"):
+            out.append({**quality.plain(s), **was})
         else:
             out.append(s)
     return out
@@ -121,16 +134,14 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
             sunday = (monday - timedelta(days=1)).isoformat()
             tired = any(str(a["date"])[:10] == sunday and (a.get("duration_s") or 0) >= BIG_MINUTES * 60 for a in acts) or any(
                 s["date"] == sunday and is_big(s) for w in out for s in w["suggestions"])
-            week = quality.plan_week(monday, start, phase, kind, acts, races, fit, riding, blocked | (du.rest_days_chosen(plan) & {d.isoformat() for d in days}), late, off, outlook or {}, work, tired)
+            week = quality.plan_week(monday, start, phase, kind, acts, races, fit, riding, blocked | (du.rest_days_chosen(plan) & {d.isoformat() for d in days}), late, off, outlook or {}, work, tired, "run" in avoid)
             week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
         else:
             week = du.fill_week(start, phase, plan, acts, races, fit, riding, blocked, work)
         if whole:
             pass
         elif kept is not None:
-            did = {du.sport(a["activity_type"]) for a in acts if str(a["date"])[:10] == today.isoformat() and a.get("activity_id") not in work}
-            week["suggestions"] = [dict(s) for s in kept if s["date"] >= start.isoformat()
-                                   and not (s["date"] == today.isoformat() and ("run" if s["kind"] == "brick" else s["kind"]) in did)]
+            week["suggestions"] = [dict(_asked(s)) for s in kept if s["date"] >= start.isoformat()]
         else:
             if phase != "recover":
                 taken = {s["date"] for s in plan if s["session_type"] != "rest" and s.get("status") == "pending"}
@@ -146,6 +157,9 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
             week["suggestions"] = [{**s, "id": f"app-{s['date']}-{s['kind']}"} for s in week["suggestions"]]
         if avoid or steps or life.get("gentle"):
             week = {**week, "suggestions": _around(week["suggestions"], life, steps)}
+        if kept is not None:
+            did = {du.sport(a["activity_type"]) for a in acts if str(a["date"])[:10] == today.isoformat() and a.get("activity_id") not in work}
+            week["suggestions"] = [s for s in week["suggestions"] if not (s["date"] == today.isoformat() and ("run" if s["kind"] == "brick" else s["kind"]) in did)]
         out.append({**week, "monday": monday.isoformat(), "start": start.isoformat(), "phase": phase, "arranged": kept is not None})
     return out
 
@@ -259,6 +273,8 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
         out = {"run", "ride"} & set(life.get("avoid") or []) & ({"run", "ride"} if kind == "brick" else {kind})
         if out:
             raise ValueError(f"The injury they're tracking rules out {' and '.join('running' if k == 'run' else 'riding' for k in sorted(out))} for now. If it's better, update the injury first.")
+        if kind == "strength" and {"strength", "core"} <= set(life.get("avoid") or []):
+            raise ValueError("The injuries they're tracking rule out both leg and core strength for now. If it's better, update the injury first.")
         if day.isoformat() in race_days:
             raise ValueError(f"{day:%A} is race day. Nothing else goes on it.")
         if longer and kind == "run" and minutes > longest:
@@ -287,6 +303,10 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
                 raise ValueError("Give new minutes, a new title, or indoors or outside.")
             to = _date(c.get("date"), today, last) if do == "move" else du._d(s["date"])
             check(kind, minutes or mins_of(s), to, minutes > mins_of(s))
+            if do == "change":
+                s.pop("was", None)  # they've picked this version now
+                if kind == "strength" and c.get("title"):
+                    s["focus"] = "core" if CORE.search(title) else "legs"
             if minutes:
                 # A distance in the name would no longer be true.
                 if not title and " km" in s["title"]:
@@ -319,16 +339,21 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
                     notes.append("The app will offer to move it in your calendar too.")
         elif do == "add":
             kind = str(c.get("sport") or "")
+            core = kind == "core" or kind == "strength" and bool(CORE.search(title))
+            kind = "strength" if core else kind
             if kind not in SPORTS:
-                raise ValueError(f"sport is one of: {', '.join(SPORTS)}")
+                raise ValueError(f"sport is one of: {', '.join(SPORTS)}, core")
             day = _date(c.get("date"), today, last)
-            name, usual, how = du.SUGGESTIONS[kind]
+            name, usual, how = du.ROUTINES["core"] if core else du.SUGGESTIONS[kind]
             minutes = minutes or usual
             check(kind, minutes, day, True)
             m = monday_of(day).isoformat()
+            there = next((s for s in lists[m] if kind == "strength" == s["kind"] and s["date"] == day.isoformat()), None)
+            if there:
+                raise ValueError(f"There's already {there['title']} on {day:%A}, id {there['id']}. Change that one, or pick another day.")
             n = 1 + sum(1 for s in old + lists[m] if s["id"].startswith(f"you-{day}-{kind}"))
-            lists[m].append({"id": f"you-{day}-{kind}-{n}", "date": day.isoformat(), "kind": kind, "title": title or (name if kind != "strength" else "Strength"),
-                             "minutes": minutes, "how": how, **({"where": where} if where else {})})
+            lists[m].append({"id": f"you-{day}-{kind}-{n}", "date": day.isoformat(), "kind": kind, "title": title or (name if kind != "strength" or core else "Strength"),
+                             "minutes": minutes, "how": how, **({"where": where} if where else {}), **({"focus": "core" if core else "legs"} if kind == "strength" else {})})
             touched.add(m)
         elif do == "event":
             day = _date(c.get("date"), today, today + timedelta(days=AHEAD_DAYS)).isoformat()
@@ -425,6 +450,9 @@ def concerns(today: date, sessions: list[dict], acts: list[dict], life: dict, la
         if d.weekday() < 5 and d not in bank_holidays(d.year) and any(mins_of(s) > 120 for s in by_day[iso]):
             out.append(f"{_name(iso)} is a work day, so that's a lot to fit in.")
     for monday in {monday_of(today), monday_of(last)}:
+        lifts = sum(kind_of(s) == "strength" and monday_of(du._d(s["date"])) == monday for s in sessions)
+        if lifts > 3:
+            out.append(f"That makes {lifts} strength sessions in a week. Two or three is plenty.")
         week = [(monday + timedelta(days=i)) for i in range(7)]
         moved = {str(a["date"])[:10] for a in acts}
         if all(d.isoformat() in by_day or d.isoformat() in moved or (d >= today and commutes(d, life)) for d in week):

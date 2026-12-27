@@ -555,6 +555,8 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
     elif worst and worst["pain"] >= 6:
         verdict, headline = "rest", f"Don't train on that {worst['area']}"
         advice, can_run = "Pain at this level needs rest, and a physio if it hasn't eased in a couple of days.", False
+        if worst["area"] in LOWER_LIMB:
+            advice += " Core work is fine if it doesn't hurt."
     elif "run" in avoid and "ride" in avoid:
         verdict, headline, can_run = "rest", "Rest today", False
         advice = "You're leaving out running and riding while your injury settles."
@@ -574,8 +576,12 @@ def readiness(stats: list[dict], body: Optional[dict], body_log: dict[str, dict]
         advice = f"{because}A walk, a stretch and an early night will do more for you than training."
     if recurring:
         advice += f" Your {' and '.join(sorted(recurring))} has come up at least 3 times this week. Worth seeing a physio."
+    sore = {"strength"} if leg_pain >= 4 else set()
+    for n in niggles:
+        if n["pain"] >= 4:
+            sore |= UPPER.get(n["area"], {"strength", "core"} if n["area"] not in LOWER_LIMB and n["pain"] >= 6 else set())
     return {"verdict": verdict, "headline": headline, "advice": advice, "score": score, "can_run": can_run, "avoid": avoid,
-            "strength_ok": can_run or verdict != "rest" and leg_pain < 4 and "strength" not in avoid, "because": because.strip(),
+            "strength_avoid": sorted(sore | {"strength", "core"} & set(avoid)), "ill": bool((body or {}).get("ill")), "tired": score is not None and score < 45, "because": because.strip(),
             "signals": signals, "synced_today": latest is not None}
 
 
@@ -587,6 +593,39 @@ SUGGESTIONS = {
     "brick": ("Brick: ride then run", 65, "50 min ride, shoes on, straight into 15 min easy running. It will feel odd. That's the point."),
     "strength": ("Strength, 20 min", 20, "Split squats, single-leg deadlifts, calf raises, side plank. 3 rounds."),
 }
+# Strength takes turns between legs and core. An injury changes which one is safe rather
+# than cancelling it: "strength" in an avoid list means no leg work, "core" no core or arms.
+ROUTINES = {
+    "legs": SUGGESTIONS["strength"],
+    "core": ("Core strength", 20, "Dead bugs, bird dogs, side plank, press-ups. 3 rounds."),
+    "core_only": ("Core strength", 20, "Dead bugs, slow crunches, seated overhead press with dumbbells or water bottles. 3 rounds, lying or sitting, so your legs rest. Skip any that hurt."),
+    "legs_only": ("Strength, 20 min", 20, "Split squats, single-leg deadlifts, calf raises. 3 rounds. No planks or press-ups for now."),
+}
+UPPER = {"back": {"strength", "core"}, "neck": {"core"}, "shoulder": {"core"}}  # what a sore one rules out
+
+
+def strength(n: int, target: int, monday: date) -> dict:
+    """The nth strength session of a week. With only one a week, the weeks take turns."""
+    focus = "core" if (n if target > 1 else monday.toordinal() // 7) % 2 else "legs"
+    title, minutes, how = ROUTINES[focus]
+    return {"title": title, "minutes": minutes, "how": how, "focus": focus}
+
+
+def safe_strength(s: dict, avoid: Any) -> Optional[dict]:
+    """The version of a strength session an injury allows, or None if there isn't one."""
+    legs, core = "strength" not in avoid, "core" not in avoid
+    if not legs and not core:
+        return None
+    focus = s.get("focus") or "legs"
+    want = "core_only" if not legs else "legs_only" if not core else focus
+    if want == focus:
+        return s
+    title, _, how = ROUTINES[want]
+    note = "" if focus.startswith("core") and want == "core_only" else f"{'Core' if want == 'core_only' else 'Legs only'} for now, to rest what's sore."
+    out = {**s, "title": title, "how": how, "focus": want, **({"description": how} if "description" in s else {})}
+    return {**out, "note": note} if note else out
+
+
 PLAN_SPORT = {
     "easy_run": "run", "recovery_run": "run", "tempo_run": "run", "long_run": "run",
     "race_pace_long_run": "run", "short_run": "run", "cross_train": "strength",
@@ -609,10 +648,15 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
         kind = s.get("kind") or session_sport(s)
         if s.get("status") == "completed":
             out.append(s)
+        elif kind == "strength":
+            # A sore leg changes the routine. Being ill stops it, and a bad night does too
+            # unless they put it there themselves.
+            asked = str(s.get("id") or "").startswith("you-")
+            s = None if ready.get("ill") or ready.get("tired") and not asked else safe_strength(s, ready.get("strength_avoid") or ())
+            if s:
+                out.append({**s, "note": "You're low on recovery, so keep it light or skip it."} if ready.get("tired") else s)
         elif ready["verdict"] == "rest":
             continue
-        elif not ready["can_run"] and kind == "strength" and not ready.get("strength_ok"):
-            continue  # the routine is mostly legs
         elif "ride" in ready.get("avoid", ()) and (kind in ("ride", "brick") or not ready["can_run"]):
             continue
         elif not ready["can_run"] and kind in ("run", "brick"):
@@ -698,7 +742,7 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
 
     def place(kind: str, day: date, **extra: Any) -> None:
         title, mins, how = SUGGESTIONS[kind]
-        out.append({"date": day.isoformat(), "kind": kind, "title": title, "minutes": mins, "how": how, **extra})
+        out.append({"date": day.isoformat(), "kind": kind, "title": title, "minutes": mins, "how": how} | extra)
 
     # A brick is cheapest bolted onto a ride that's already planned.
     if left["brick"] > 0 and can_run:
@@ -741,13 +785,11 @@ def fill_week(today: date, phase: str, plan_sessions: list[dict], activities: li
         iso = day.isoformat()
         if left["strength"] <= 0:
             break
-        if day == today and not can_run:
-            continue
         if iso in race_days | chosen_rest or (day + timedelta(days=1)).isoformat() in hard_days:
             continue
         if any(x["kind"] == "strength" and abs((_d(x["date"]) - day).days) < 2 for x in out):
             continue
-        place("strength", day)
+        place("strength", day, **strength(done["strength"] + sum(x["kind"] == "strength" for x in out), targets["strength"], monday))
         left["strength"] -= 1
     return {"targets": targets, "done": done, "suggestions": sorted(out, key=lambda s: s["date"])}
 
