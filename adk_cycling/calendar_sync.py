@@ -339,15 +339,67 @@ def _read(email: str, known: dict[str, dict], first: date, last: date) -> tuple[
     return events, [e for i, e in known.items() if i not in seen], busy, loose
 
 
-def starts(email: str) -> dict[str, str]:
-    """{session id: "HH:MM"} for today's and tomorrow's sessions that are in their calendar."""
+def outing(title: str) -> Optional[str]:
+    """The sport of anything that could be a run or a ride, however they wrote it: "Cycle",
+    "Bike with Tom". Too loose to act on alone, so it only counts next to a planned session."""
+    t = title.lower()
+    if re.search(r"\b(dry|test|trial) run\b|\brun[- ]?(through|over)\b|\b(airport|taxi|uber|train|lift)\b", t):
+        return None
+    m = re.search(r"\b(brick|duathlon)\b|\b(run|running|jog|jogging|parkrun)\b|\b(ride|riding|cycle|cycling|bike|biking)\b", t)
+    return m and ("brick" if m[1] else "run" if m[2] else "ride")
+
+
+def agenda(email: str) -> list[dict]:
+    """Runs and rides in their calendars today and tomorrow, as they are now:
+    {session, kind, date, at, minutes, title, ours, sure, work, indoors}. at is minutes past midnight.
+    ours: the app put it there. sure: it's clearly their training, planned or not.
+    Raises if the main calendar can't be read: "couldn't look" isn't "nothing there"."""
+    from concurrent.futures import ThreadPoolExecutor
+    from zoneinfo import ZoneInfo
+
+    import calendar_store
     import season_data
-    today = season_data.today_local()
-    end = today + timedelta(days=1)
-    known = {i: e for i, e in _known(email)["events"].items() if e["date"] >= today.isoformat()}
-    if not known:
-        return {}
-    return {e["session"]: e["start"] for e in _read(email, known, today, end)[0] if e["session"]}
+    today, zone = season_data.today_local(), ZoneInfo("Europe/London")
+    edge = lambda n: datetime.combine(today + timedelta(days=n), datetime.min.time(), zone).isoformat()
+    params = {"timeMin": edge(0), "timeMax": edge(2), "singleEvents": "true", "maxResults": 250, "fields": "items(id,summary,start,end)"}
+    try:
+        known = _known(email)["events"]
+    except Exception as exc:  # their calendar still says when, without our notes on it
+        LOGGER.warning("Noted events unavailable: %s", exc)
+        known = {}
+    own = {"primary", calendar_store.default_calendar()["id"]}
+    cals = own | {e["cal"] for e in known.values() if e["date"] >= (today - timedelta(days=KEEP_DAYS)).isoformat()}
+    try:
+        cals |= {c["id"] for c in calendar_store.calendars(email) if c["writable"]}
+    except calendar_store.NotConnected:
+        raise
+    except Exception as exc:
+        LOGGER.warning("Calendar list unavailable: %s", exc)
+
+    def read(cal):
+        try:
+            return cal, calendar_store.call(email, "GET", calendar_store.events_path(cal), params=params).get("items", [])
+        except Exception as exc:
+            if cal == "primary" or isinstance(exc, calendar_store.NotConnected):
+                raise
+            LOGGER.warning("Could not read a calendar: %s", exc)
+            return cal, []
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(read, sorted(cals)))
+    out = []
+    for cal, evs in found:
+        for ev in evs:
+            title, note = ev.get("summary") or "", known.get(ev["id"])
+            kind = note["kind"] if note else looks_like_training(title) or outing(title)
+            if "dateTime" not in ev.get("start", {}) or kind not in ("run", "ride", "brick"):
+                continue
+            a, b = _local(ev["start"]["dateTime"]), _local(ev["end"]["dateTime"])
+            out.append({"session": (note or {}).get("session") or "", "kind": kind, "date": a.date().isoformat(), "at": a.hour * 60 + a.minute,
+                        "minutes": round((b - a).total_seconds() / 60), "title": title or "Training", "ours": bool(note),
+                        "sure": bool(note) or cal in own and bool(looks_like_training(title)),
+                        "work": not note and bool(re.search(r"\b(to|from) (the )?(work|office)\b|\bcommut|\bhome\b", title.lower())),
+                        "indoors": bool(re.search(r"\b(zwift|turbo|indoors?|treadmill|trainer|gym)\b", title.lower()))})
+    return sorted(out, key=lambda e: (e["date"], e["at"]))
 
 
 def _plan_rows(day: dict) -> tuple[list[dict], set[str]]:

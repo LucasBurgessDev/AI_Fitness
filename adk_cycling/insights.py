@@ -98,34 +98,78 @@ def _usual(stats: list[dict], key: str, today: date, first: int = 1, last: int =
     return median(xs) if len(xs) >= 7 else None
 
 
-def _going_out(now: datetime, days: list[dict], starts: dict[str, str]) -> Optional[tuple[date, int, dict, bool]]:
-    """The next session outside, today or tomorrow: (day, start in minutes, session, whether
-    the time is from their calendar). Training comes before the ride to work."""
-    clock = now.hour * 60 + now.minute
+def _going_out(now: datetime, days: list[dict], agenda: Optional[list[dict]]) -> Optional[dict[str, Any]]:
+    """The next time out, today or tomorrow: {on, at, s, sure, home}. Their calendar decides
+    when, and a guess is only for what isn't in it. sure: the time is from their calendar.
+    home: when they ride back, for the ride to work."""
+    clock, live = now.hour * 60 + now.minute, ("planned", "suggested", "commute")
     by = {d["date"]: d["items"] for d in days}
     for on in (now.date(), now.date() + timedelta(days=1)):
-        off = on.weekday() >= 5 or on in arrange.bank_holidays(on.year)
-        found = []
-        for i in by.get(on.isoformat(), []):
-            if i["sport"] not in ("run", "ride", "brick") or i.get("indoors") or i["state"] not in ("planned", "suggested", "commute"):
+        iso, off = on.isoformat(), on.weekday() >= 5 or on in arrange.bank_holidays(on.year)
+        items = [i for i in by.get(iso, []) if i["sport"] in ("run", "ride", "brick")]
+        plan = sorted((i for i in items if i["state"] in live), key=lambda i: i["state"] == "commute")
+        to_work = any(i["state"] == "commute" for i in plan)
+        left, found = [e for e in agenda or [] if e["date"] == iso], []
+        elsewhere = {e["session"] for e in agenda or [] if e["date"] != iso and e["session"]}
+        for i in plan:
+            commute, sid = i["state"] == "commute", i.get("id") or ""
+            if commute:
+                fits = [e for e in left if e["kind"] == "ride" and e["at"] < 12 * 60 and not e["indoors"]]
+                e = min(fits, key=lambda e: (not e["work"], e["at"]), default=None)
+            else:
+                fits = [e for e in left if e["kind"] == i["sport"] and not e["work"]]
+                e = min(fits, key=lambda e: (not sid or e["session"] != sid, not e["ours"], not e["sure"], to_work and e["at"] < 12 * 60, e["at"]), default=None)
+            if e:
+                left.remove(e)
+            elif sid in elsewhere and sid:
+                continue  # they've moved it to the other day
+            if i.get("indoors") or e and e["indoors"]:
                 continue
-            sure = starts.get(i.get("id") or "")
-            at = 8 * 60 if i["state"] == "commute" else int(sure[:2]) * 60 + int(sure[3:]) if sure else 10 * 60 if off else 17 * 60 + 30
+            at = e["at"] if e else 8 * 60 if commute else 10 * 60 if off else 17 * 60 + 30
             if on == now.date() and at <= clock:
-                if sure or i["state"] == "commute" or clock >= 20 * 60:
+                if e or commute or clock >= 20 * 60:
                     continue  # it's started, or it's too late to
                 at = clock + 30
-            found.append((i["state"] == "commute", at, i, bool(sure)))
+            found.append((not e, commute, at, {**i, "minutes": e["minutes"] if e and not commute else i.get("minutes")}))
+        # What's in their calendar but not in the plan still needs dressing for.
+        did = {i["sport"] for i in items if i["state"] == "done"}
+        for e in left:
+            commute = e["work"] and e["at"] < 12 * 60 and not to_work
+            if (commute or e["sure"] and not e["work"]) and e["kind"] not in did and not e["indoors"] and (on > now.date() or e["at"] > clock):
+                found.append((False, commute, e["at"], {"state": "commute" if commute else "planned", "sport": e["kind"], "title": e["title"], "minutes": e["minutes"]}))
         if found:
-            _, at, i, sure = min(found, key=lambda f: f[:2])
-            return on, at, i, sure
+            guess, _, at, s = min(found, key=lambda f: f[:3])
+            back = [e["at"] for e in left if e["work"] and e["at"] >= 12 * 60]
+            return {"on": on, "at": at, "s": s, "sure": not guess, "home": back[-1] if back else 17 * 60 + 30}
     return None
 
 
+def kit_card(now: datetime, days: list[dict], hours: Optional[dict[str, list[dict]]], agenda: Optional[list[dict]], runs: str = "") -> Optional[tuple[date, dict]]:
+    """What to wear for the next one outside, and the day it's for. None without one or a forecast."""
+    out = _going_out(now, days, agenda)
+    if not out:
+        return None
+    on, at, s = out["on"], out["at"], out["s"]
+    commute, tonight, there = s["state"] == "commute", on > now.date(), (hours or {}).get(on.isoformat(), [])
+    kit = wear.kit(s["sport"], wear.during(there, at, s.get("minutes") or 45) + (wear.during(there, out["home"], 45) if commute else []), runs)
+    if not kit:
+        return None
+    name = "ride to work" if commute else _in_title(s)
+    when = f"Your calendar has it at {wear.clock(at)}." if out["sure"] else \
+           f"Your calendar couldn't be checked, so this assumes {wear.clock(at)}." if agenda is None else \
+           f"It isn't in your calendar, so this assumes {wear.clock(at)}. Add it there and this updates."
+    if commute:
+        when += f" It also covers riding home around {wear.clock(out['home'])}."
+    # A new time is a new card, so it comes back even if they've swiped the old one away.
+    return on, {"key": f"kit-{on.isoformat()}" + (f"-{at}" if out["sure"] else ""), "tone": "warn" if kit["risk"] else "info", "label": "Kit for tomorrow" if tonight else "Kit for today",
+                "title": f"Lay your kit out for tomorrow's {name}" if tonight else f"What to wear for your {name}", "why": f"{when} {kit['why']}", "do": kit["do"][:5],
+                "value": f"{kit['feels']}°", "unit": "feels like", "spark": None, "usual": None, "link": {"href": "/training", "text": "See the forecast"}}
+
+
 def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict], habits: list[dict], grateful: list[dict],
-          acts: Sequence[dict] = (), hours: Optional[dict[str, list[dict]]] = None, starts: Optional[dict[str, str]] = None, runs: str = "") -> list[dict]:
+          acts: Sequence[dict] = (), hours: Optional[dict[str, list[dict]]] = None, agenda: Optional[list[dict]] = None, runs: str = "") -> list[dict]:
     """`stats` is newest first, `food` is finished days only, `habits` is from patterns.py.
-    hours: the forecast from weather.by_hour. starts: from calendar_sync.starts.
+    hours: the forecast from weather.by_hour. agenda: from calendar_sync.agenda, or None if it couldn't be read.
     runs: "warm" or "cold" if they've said so, for what to wear."""
     today, iso = now.date(), now.date().isoformat()
     turn = today.toordinal()
@@ -177,20 +221,10 @@ def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict
 
     # ── What to wear for the next one outside ──
     days, kit_for = week["days"] + day["next_week"]["days"], None
-    going = _going_out(now, days, starts or {})
-    if going:
-        on, at, s, sure = going
-        commute, tonight = s["state"] == "commute", on > today
-        there = (hours or {}).get(on.isoformat(), [])
-        out = wear.during(there, at, s.get("minutes") or 45) + (wear.during(there, 17 * 60 + 30, 45) if commute else [])
-        kit = wear.kit(s["sport"], out, runs)
-        if kit:
-            kit_for = on
-            name = "ride to work" if commute else _in_title(s)
-            when = "There and back." if commute else f"Your calendar has it at {wear.clock(at)}." if sure else f"Going by a {wear.clock(at)} start."
-            add(94, f"kit-{on.isoformat()}", "warn" if kit["risk"] else "info", "Kit for tomorrow" if tonight else "Kit for today",
-                f"Lay your kit out for tomorrow's {name}" if tonight else f"What to wear for your {name}",
-                f"{when} {kit['why']}", kit["do"], "/training", "See the forecast", f"{kit['feels']}°", "feels like")
+    dressed = kit_card(now, days, hours, agenda, runs)
+    if dressed:
+        kit_for = dressed[0]
+        cards.append((94, dressed[1]))
     after = (today + timedelta(days=1)).isoformat()
     ahead = [i for d in days if d["date"] == after for i in d["items"] if i["state"] in ("planned", "suggested")]
     if ahead and (kit_for is None or kit_for == today):  # the kit card covers it otherwise
