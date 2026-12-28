@@ -113,7 +113,12 @@ def weather_hours(**over):
     return [{"hour": h, **base, "day": int(8 <= h < 16), **over} for h in range(24)]
 
 
-def with_run(on, now, starts=None, hours=None, **item):
+def cal(at, on="2026-12-24", kind="run", title="Easy run", **k):
+    h, m = map(int, at.split(":"))
+    return {"session": "", "kind": kind, "date": on, "at": h * 60 + m, "minutes": 30, "title": title, "ours": False, "sure": True, "work": False, "indoors": False, **k}
+
+
+def with_run(on, now, starts=(), hours=None, **item):
     d = day()
     s = {"id": "app-1", "state": "suggested", "sport": "run", "title": "Easy run", "minutes": 30, "how": "Slow.", **item}
     next(x for x in d["week"]["days"] if x["date"] == on)["items"].append(s)
@@ -128,10 +133,10 @@ def test_kit_is_for_the_next_time_out():
     c = with_run("2026-12-24", NOW)
     assert c["label"] == "Kit for today" and c["title"] == "What to wear for your easy run" and (c["value"], c["unit"]) == ("3°", "feels like")
     assert "5:30 pm" in c["why"] and "thermometer will say 7°" in c["why"] and "Legs: tights" in c["do"] and any("reflective" in x for x in c["do"])
-    assert "Your calendar has it at 12:15 pm" in (noon := with_run("2026-12-24", NOW, {"app-1": "12:15"}))["why"] and not any("reflective" in x for x in noon["do"])
+    assert "Your calendar has it at 12:15 pm" in (noon := with_run("2026-12-24", NOW, [cal("12:15", session="app-1")]))["why"] and not any("reflective" in x for x in noon["do"])
     c = with_run("2026-12-25", NOW)
     assert c["label"] == "Kit for tomorrow" and c["title"].startswith("Lay your kit out for tomorrow's easy run") and "10 am" in c["why"]  # Christmas Day is a day off
-    assert with_run("2026-12-24", NOW.replace(hour=21)) is None and with_run("2026-12-24", NOW.replace(hour=13), {"app-1": "12:15"}) is None
+    assert with_run("2026-12-24", NOW.replace(hour=21)) is None and with_run("2026-12-24", NOW.replace(hour=13), [cal("12:15")]) is None
     assert with_run("2026-12-24", NOW, sport="ride", title="Easy ride", indoors=True) is None and with_run("2026-12-24", NOW, sport="strength", title="Core strength") is None
 
 
@@ -160,3 +165,39 @@ def test_running_warm_drops_a_layer_but_keeps_the_gloves():
     assert "windproof" in top(wear.kit("ride", wear.during(weather_hours(feels=7), 600, 60))) and "windproof" not in top(wear.kit("ride", wear.during(weather_hours(feels=7), 600, 60), "warm"))
     assert "winter jacket" in top(cold) and top(usual) != top(cold)
     assert hands(warm) == hands(usual) and usual["feels"] == warm["feels"] == 6 and "You run warm" in warm["why"]
+
+
+def test_the_calendar_decides_the_time():
+    eve, on = NOW.replace(hour=19), "2026-12-25"
+    kit = lambda agenda, **k: with_run(on, eve, agenda, **{"sport": "ride", "title": "Easy ride", **k})
+    ride = lambda at, **k: cal(at, on, "ride", **{"title": "Cycle", **k})
+    # However it got there: theirs, vaguely named, or the app's own with another session behind it
+    for e in (ride("07:15", sure=False), ride("07:15", ours=True, session="app-old"), ride("07:15", session="app-1")):
+        assert "Your calendar has it at 7:15 am" in kit([e])["why"]
+    assert "7:15 am" in kit([ride("06:00", sure=False), ride("07:15", session="app-1", ours=True)])["why"]
+    assert "isn't in your calendar" in kit([])["why"] and "couldn't be checked" in kit(None)["why"]
+    assert kit([ride("07:15", title="Zwift", indoors=True)]) is None
+    assert kit([ride("07:15")])["key"] != kit([ride("09:15")])["key"]  # a new time is a new card
+
+
+def test_the_temperature_is_for_that_time():
+    hours = [{**h, "feels": -2 if h["hour"] < 9 else 12, "temp": -1 if h["hour"] < 9 else 12} for h in weather_hours()]
+    at = lambda t: with_run("2026-12-25", NOW.replace(hour=19), [cal(t, "2026-12-25")], hours)["value"]
+    assert (at("07:30"), at("13:00")) == ("-2°", "12°")
+
+
+def test_the_ride_to_work_goes_by_the_calendar_too():
+    d = lambda: {"state": "commute", "sport": "ride", "title": "Cycle to work and back", "minutes": None, "how": "", "id": None}
+    to = lambda agenda: with_run("2026-12-25", NOW.replace(hour=19), agenda, **d())["why"]
+    ride = lambda at, **k: cal(at, "2026-12-25", "ride", **{"title": "Cycle to work", "work": True, "sure": False, **k})
+    assert "has it at 6:45 am" in to([ride("06:45"), ride("16:20", title="Cycle home")]) and "home around 4:20 pm" in to([ride("06:45"), ride("16:20")])
+    assert "has it at 7 am" in to([ride("07:00", title="Cycle", work=False)]) and "assumes 8 am" in to([])
+
+
+def test_calendar_rides_the_plan_does_not_know_about():
+    eve, on = NOW.replace(hour=19), "2026-12-25"
+    c = lambda *e: next((c for c in build_at(day(), eve, list(e), None) if c["key"].startswith("kit-")), None)
+    assert "long ride" in c(cal("08:30", on, "ride", title="Long ride"))["title"]
+    assert c(cal("08:30", on, "ride", title="Bike with Tom", sure=False)) is None  # not clearly theirs, and nothing planned
+    moved = [cal("20:30", "2026-12-24", "run", session="app-1", ours=True)]
+    assert "8:30 pm" in with_run("2026-12-25", eve, moved)["why"]  # tomorrow's run, moved to tonight

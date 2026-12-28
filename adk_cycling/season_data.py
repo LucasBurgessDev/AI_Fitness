@@ -680,6 +680,44 @@ def get_next(email: str) -> dict[str, Any]:
                                               reminders.get("morning_checkin_time") if reminders.get("morning_checkin_enabled") else None)}
 
 
+def _agenda(email: str) -> Optional[list[dict]]:
+    """Today's and tomorrow's runs and rides from their calendar, read afresh each time.
+    None if it can't be read, which the kit card says."""
+    import calendar_store
+    import calendar_sync
+    try:
+        return calendar_sync.agenda(email)
+    except calendar_store.NotConnected:
+        LOGGER.info("Kit card: no calendar connected")
+    except Exception as exc:
+        LOGGER.warning("Kit card: calendar unavailable: %s", exc)
+    return None
+
+
+def _sky() -> dict[str, list[dict]]:
+    import profile as profile_store
+    import weather
+    try:
+        loc = profile_store.load().get("location") or {}
+        return weather.by_hour(loc.get("lat"), loc.get("lon"))
+    except Exception as exc:
+        LOGGER.warning("Kit card: no forecast: %s", exc)
+        return {}
+
+
+def get_kit(email: str) -> dict[str, Any]:
+    """The kit card alone, so it can be checked against the calendar whenever it's shown."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import insights
+    import profile as profile_store
+    with ThreadPoolExecutor(3) as pool:
+        day, agenda, sky = pool.submit(get_today), pool.submit(_agenda, email), pool.submit(_sky)
+        day, agenda, sky = day.result(), agenda.result(), sky.result()
+    card = insights.kit_card(now_local(), day["week"]["days"] + day["next_week"]["days"], sky, agenda, profile_store.load().get("runs") or "")
+    return {"date": day["date"], "card": card and card[1]}
+
+
 def get_insights(email: str) -> dict[str, Any]:
     """Today's catch-up cards. The day itself is needed; anything else that can't be
     read just means one card fewer."""
@@ -695,27 +733,15 @@ def get_insights(email: str) -> dict[str, Any]:
         except Exception as exc:
             LOGGER.warning("Catch-up card skipped: %s", exc)
             return fallback
-    def starts():
-        import calendar_store
-        import calendar_sync
-        try:
-            return calendar_sync.starts(email)
-        except calendar_store.NotConnected:
-            return {}
-
-    def hours():
-        import weather
-        loc = profile_store.load().get("location") or {}
-        return weather.by_hour(loc.get("lat"), loc.get("lon"))
     with ThreadPoolExecutor(6) as pool:
-        begin = pool.submit(spare, starts, {})
+        agenda, sky = pool.submit(_agenda, email), pool.submit(_sky)
         hurt = pool.submit(spare, lambda: get_injuries()["trends"], [])
         day, food = pool.submit(get_today), pool.submit(spare, lambda: _query(f"SELECT date, calories_eaten, protein_g FROM {food_days()} WHERE date >= '{since}' AND logged"), [])
         habits, mind = pool.submit(spare, lambda: get_patterns()["habits"], []), pool.submit(spare, lambda: get_mind()["grateful"], [])
         day, food, habits, mind = day.result(), food.result(), habits.result(), mind.result()
         day["injury_trends"] = hurt.result()
     return {"date": day["date"], "cards": insights.build(now_local(), day, load_stats(), food, habits, mind, load_activities(56),
-                                                   spare(hours, {}), begin.result(), profile_store.load().get("runs") or "")}
+                                                   sky.result(), agenda.result(), profile_store.load().get("runs") or "")}
 
 
 def get_season() -> dict[str, Any]:

@@ -747,6 +747,12 @@ async def api_insights(request: Request):
     return await _season_json("get_insights", _require_session(request)["email"])
 
 
+@app.get("/api/kit")
+async def api_kit(request: Request):
+    """The kit card, checked against their calendar as it is now."""
+    return await _season_json("get_kit", _require_session(request)["email"])
+
+
 @app.get("/api/calendar/changes")
 async def api_calendar_changes(request: Request, week: str = ""):
     """Where the plan and the training in their calendar have drifted apart, or with

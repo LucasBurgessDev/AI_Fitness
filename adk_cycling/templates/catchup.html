@@ -54,7 +54,8 @@
   const $ = id => document.getElementById(id), KEY = 'cc-catchup';
   const mk = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
   const read = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.date === date ? s : {date, done: []}; } catch (_) { return {date, done: []}; } };
-  let date = '', all = [], queue = [], later = [], past = [], busy = false;
+  let date = '', all = [], queue = [], later = [], past = [], busy = false, checked = 0;
+  const isKit = c => c.key.startsWith('kit-');
 
   function spark(c) {
     const v = c.spark, W = 300, H = 70, known = v.filter(x => x != null), lo = Math.min(...known, c.usual ?? Infinity), hi = Math.max(...known, c.usual ?? -Infinity), span = hi - lo || 1;
@@ -94,7 +95,24 @@
     const cards = queue.slice(0, 3).map((c, i) => { const f = face(c); f.classList.add(['top', 'under', 'under2'][i]); if (i) f.inert = true; return f; });
     $('deck').replaceChildren(...cards.reverse());
     drag(cards[cards.length - 1]);
+    if (isKit(queue[0])) recheck();
     const c = queue[0]; $('got').textContent = c.rows ? 'Skip' : 'Got it'; $('got').classList.toggle('p', !c.rows); $('live').textContent = `${c.label}. ${c.value ? c.value + ' ' + c.unit + '. ' : ''}${c.title}. ${c.rows ? '' : `Why: ${c.why} What to do: ${c.do.join('. ')}.`}`;
+  }
+
+  // The time in their calendar can change while the deck is open, so the kit card is checked
+  // again when it comes to the top and when they come back to the app.
+  async function recheck() {
+    if (!queue.some(isKit) || Date.now() - checked < 15000) return;
+    checked = Date.now();
+    const res = await fetch('/api/kit').catch(() => null);
+    if (!res?.ok) return;
+    const d = await res.json();
+    if (d.date !== date) return start();
+    if (busy || $('deck').querySelector('.held')) { checked = 0; setTimeout(recheck, 600); return; }
+    const old = queue.find(isKit);
+    if (!old || JSON.stringify(old) === JSON.stringify(d.card)) return;
+    const put = list => list.flatMap(c => c === old ? (d.card ? [d.card] : []) : [c]);
+    all = put(all); queue = put(queue); draw();
   }
 
   function finish() {
@@ -150,7 +168,7 @@
       const [res, rows] = await Promise.all([fetch('/api/insights'), CalendarPrompt.load().catch(() => [])]);
       if (res.status === 401) { location.href = '/login'; return; }
       if (!res.ok) throw new Error();
-      const d = await res.json(); date = d.date;
+      const d = await res.json(); date = d.date; checked = Date.now();
       const cards = d.cards, done = read().done;
       if (rows.length) cards.splice(Math.min(2, cards.length), 0, {key: 'calendar-' + rows.map(r => r.id).join(''), label: 'Your calendar', title: 'Your plan has changed', value: '', rows});
       all = cards.filter(c => !done.includes(c.key)); later = []; past = [];
@@ -165,6 +183,8 @@
 
   $('got').onclick = () => move(true); $('later').onclick = () => move(false); $('undo').onclick = undo;
   document.addEventListener('keydown', e => { if (e.target.closest('input')) return; if (e.key === 'ArrowRight') move(true); else if (e.key === 'ArrowLeft') move(false); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) recheck(); });
   document.addEventListener('DOMContentLoaded', start);
 </script>
 {% endblock %}

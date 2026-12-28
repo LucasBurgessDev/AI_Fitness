@@ -289,3 +289,27 @@ def test_asking_to_add_without_a_calendar_says_so(app, monkeypatch):
     monkeypatch.setattr(calendar_store, "call", off)
     with pytest.raises(calendar_store.NotConnected):
         cy.pending(ME, True)
+
+
+def test_the_agenda_finds_rides_however_they_got_there(monkeypatch):
+    at = lambda i, title, start, end="09:00", day="2026-12-25": {"id": i, "summary": title, "start": {"dateTime": f"{day}T{start}:00Z"}, "end": {"dateTime": f"{day}T{end}:00Z"}}
+    data = {"primary": [at("a", "Cycle", "07:15"), at("b", "Dry run with client", "08:00"), at("c", "Cycle to work", "06:30"), {"id": "d", "summary": "Long ride", "start": {"date": "2026-12-25"}, "end": {}},
+                        at("n", "Renamed by them", "06:00")], "sport": [at("e", "Easy ride", "08:00")], "team": None}
+    def call(email, method, path, params=None):
+        got = next(v for k, v in data.items() if f"/{k}/" in path)
+        if got is None:
+            raise RuntimeError("no")
+        return {"items": got}
+    monkeypatch.setattr(season_data, "today_local", lambda: NOW.date())
+    monkeypatch.setattr(calendar_store, "call", call)
+    monkeypatch.setattr(calendar_store, "default_calendar", lambda: {"id": "primary", "name": ""})
+    monkeypatch.setattr(calendar_store, "calendars", lambda e: [{"id": k, "name": k, "writable": True} for k in data])
+    # Noted for another day, before they dragged it to this one
+    monkeypatch.setattr(cy, "_known", lambda e: {"events": {"n": {"session": "app-1", "kind": "ride", "date": "2026-12-23", "cal": "primary"}}, "skip": []})
+    got = {e["title"]: e for e in cy.agenda(ME)}
+    assert set(got) == {"Cycle", "Cycle to work", "Renamed by them", "Easy ride"}
+    assert got["Cycle"]["at"] == 435 and got["Cycle"]["minutes"] == 105 and got["Cycle to work"]["work"]
+    assert got["Renamed by them"]["session"] == "app-1" and got["Renamed by them"]["ours"] and not got["Easy ride"]["sure"]
+    data["primary"] = None
+    with pytest.raises(RuntimeError):  # couldn't look, which isn't the same as nothing there
+        cy.agenda(ME)
