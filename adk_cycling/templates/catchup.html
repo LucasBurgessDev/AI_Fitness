@@ -18,7 +18,9 @@
   .ic-num { font-size: 3.1rem; font-weight: 700; letter-spacing: -0.04em; line-height: 1.05; margin-top: 1.1rem; font-variant-numeric: tabular-nums; } .ic-num small { font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--text-muted); margin-left: 0.4rem; }
   .ic h2 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; margin-top: 0.8rem; text-wrap: balance; overflow-wrap: anywhere; }
   .ic > p { color: var(--text-muted); font-size: 1rem; line-height: 1.55; margin-top: 0.6rem; }
-  .ic svg.sp { width: 100%; height: 76px; margin-top: 1.1rem; overflow: visible; } .ic figcaption { font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; }
+  .ic h3 { font-size: 0.85rem; font-weight: 600; margin-top: 1.1rem; } .ic h3 + p { margin-top: 0.2rem; color: var(--text-muted); font-size: 0.97rem; line-height: 1.5; }
+  .ic ul { list-style: none; padding: 0; margin: 0.3rem 0 0; } .ic li { position: relative; padding: 0.22rem 0 0.22rem 1.3rem; font-size: 1rem; line-height: 1.45; } .ic li::before { content: ''; position: absolute; left: 0.1rem; top: 0.78rem; width: 7px; height: 7px; border-radius: 50%; background: var(--t); }
+  .ic svg.sp { width: 100%; height: 56px; margin-top: 1rem; overflow: visible; } .ic figcaption { font-size: 0.78rem; color: var(--text-muted); margin-top: 0.3rem; }
   .ic-link { margin-top: auto; padding-top: 1.1rem; } .ic-link a { color: var(--accent); font-size: 0.92rem; font-weight: 500; text-decoration: none; display: inline-block; padding: 0.5rem 0; }
   .ic .calp { border: 0; padding: 0; margin: 0.9rem 0 0; background: none; }
   .stamp { position: absolute; top: 1.2rem; font-size: 0.95rem; font-weight: 700; padding: 0.35rem 0.8rem; border-radius: 999px; opacity: 0; pointer-events: none; background: var(--surface-2); color: var(--text); }
@@ -73,8 +75,10 @@
     if (c.rows) { const box = mk('div'); a.append(box); CalendarPrompt.draw(box, c.rows, () => setTimeout(() => { if (queue[0] === c) { move(true); past = []; } }, 700)); }  // answered, so there's nothing to undo
     else {
       if (c.value) { const n = mk('div', c.value, 'ic-num'); if (c.unit) n.append(mk('small', c.unit)); a.append(n); }
-      a.append(mk('h2', c.title)); if (c.text) a.append(mk('p', c.text));
+      a.append(mk('h2', c.title));
       if (c.spark) a.append(spark(c));
+      if (c.why) a.append(mk('h3', 'Why'), mk('p', c.why));
+      if (c.do?.length) { const ul = mk('ul'); c.do.forEach(t => ul.append(mk('li', t))); a.append(mk('h3', 'What to do'), ul); }
       const l = mk('div', '', 'ic-link'), go = mk('a', c.link.text + ' ›'); go.href = c.link.href; go.draggable = false; l.append(go); a.append(l);
     }
     a.append(mk('span', c.rows ? 'Skip' : 'Got it', 'stamp yes'), mk('span', 'Later', 'stamp no'));
@@ -90,7 +94,7 @@
     const cards = queue.slice(0, 3).map((c, i) => { const f = face(c); f.classList.add(['top', 'under', 'under2'][i]); if (i) f.inert = true; return f; });
     $('deck').replaceChildren(...cards.reverse());
     drag(cards[cards.length - 1]);
-    const c = queue[0]; $('got').textContent = c.rows ? 'Skip' : 'Got it'; $('got').classList.toggle('p', !c.rows); $('live').textContent = `${c.label}. ${c.value ? c.value + ' ' + c.unit + '. ' : ''}${c.title}. ${c.text || ''}`;
+    const c = queue[0]; $('got').textContent = c.rows ? 'Skip' : 'Got it'; $('got').classList.toggle('p', !c.rows); $('live').textContent = `${c.label}. ${c.value ? c.value + ' ' + c.unit + '. ' : ''}${c.title}. ${c.rows ? '' : `Why: ${c.why} What to do: ${c.do.join('. ')}.`}`;
   }
 
   function finish() {
@@ -148,7 +152,7 @@
       if (!res.ok) throw new Error();
       const d = await res.json(); date = d.date;
       const cards = d.cards, done = read().done;
-      if (rows.length) cards.splice(Math.min(2, cards.length), 0, {key: 'calendar-' + rows.map(r => r.id).join(''), label: 'Your calendar', title: 'Your plan has changed', text: '', value: '', rows});
+      if (rows.length) cards.splice(Math.min(2, cards.length), 0, {key: 'calendar-' + rows.map(r => r.id).join(''), label: 'Your calendar', title: 'Your plan has changed', value: '', rows});
       all = cards.filter(c => !done.includes(c.key)); later = []; past = [];
       queue = [...all];
       if (!all.length && cards.length) all = cards;
