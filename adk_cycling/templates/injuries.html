@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Injuries · Health Coach{% endblock %}
-{% block page_style %}{% include "_season_shared.html" %}{% include "_injury_cards.html" %}
+{% block page_style %}{% include "_season_shared.html" %}{% include "_injury_cards.html" %}{% include "_calendar_prompt.html" %}
 <style>
   .way { list-style: none; display: flex; gap: 4px; margin: 1rem 0 0; padding: 0; } .way li { flex: 1; border-top: 4px solid var(--border); padding-top: 0.35rem; font-size: 0.74rem; line-height: 1.3; color: var(--text-muted); }
   .way .done { border-color: var(--green); } .way .now { border-color: var(--accent); color: var(--text); font-weight: 600; }
@@ -8,9 +8,16 @@
   .needs { list-style: none; padding: 0; margin: 0; font-size: 0.9rem; line-height: 1.7; } .needs li::before { content: '○'; display: inline-block; width: 1.4rem; color: var(--text-muted); } .needs .met::before { content: '✓'; color: var(--green); }
   .ij summary { cursor: pointer; font-size: 0.9rem; padding: 0.7rem 0; min-height: 44px; } .ij details { border-top: 1px solid var(--border); } .ij details:first-of-type { margin-top: 1rem; }
   .ij .row button { min-width: 44px; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.7rem; }
+  .ij-said { border-left: 4px solid var(--green); } .plan fieldset { border: 0; padding: 0; margin: 0 0 0.9rem; min-width: 0; } .plan legend { font-size: 0.82rem; color: var(--text-muted); margin-bottom: 0.3rem; padding: 0; }
+  .plan .opt { display: flex; align-items: center; gap: 0.7rem; min-height: 44px; font-size: 0.92rem; cursor: pointer; } .plan .opt input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); margin: 0; } .plan .opt small { color: var(--text-muted); }
+  .plan textarea { min-height: 4.2rem; resize: vertical; } .plan:has([value="core"]:checked, [value="legs"]:checked) .moves { display: none; }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.3rem; } .days label { position: relative; cursor: pointer; text-align: center; font-size: 0.72rem; color: var(--text-muted); }
+  .days input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; } .days b { display: flex; align-items: center; justify-content: center; min-height: 42px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 0.92rem; font-weight: 600; }
+  .days input:checked + b { background: var(--accent); border-color: var(--accent); color: var(--ground); } .days input:focus-visible + b { outline: 2px solid var(--accent); outline-offset: 2px; } .days input:disabled + b { opacity: 0.3; }
+  .sess { border-top: 1px solid var(--border); padding: 0.7rem 0; } .sess:first-of-type { border-top: 0; padding-top: 0; } .sess .ij-go { margin-top: 0.5rem; }
   .flag { border-left: 4px solid var(--amber); } .flag.info { border-color: var(--accent); }
 </style>{% endblock %}
-{% block content %}<main class="page"><div class="page-head"><h1>Injuries</h1><p class="sub">From the first twinge until it's gone. Your training works around whatever is here.</p></div><div id="root" class="sub">Loading…</div></main>{% endblock %}
+{% block content %}<main class="page"><div class="page-head"><h1>Injuries</h1><p class="sub">From the first twinge until it's gone. Your training works around whatever is here.</p></div><section class="calp" id="cal-prompt" aria-label="Calendar" hidden></section><div id="root" class="sub">Loading…</div></main>{% endblock %}
 {% block page_script %}
 <script>
   const {tone, btn, pad, todos, watching} = InjuryCards, short = {day: 'numeric', month: 'short'}, full = {...short, year: 'numeric'};
@@ -37,6 +44,23 @@
       ${heal ? (n.met ? `<h3>Ready when you are</h3>${closing(i)}` : '') : `<div class="ij-go">${btn(n.met ? `Move on: ${n.label.toLowerCase()}` : 'Move on early', 'stage', i.id, `data-to="${n.to}" ${n.met ? '' : 'data-sure="You haven\'t done everything this stage needs. Move on anyway?"'}`, n.met ? 'p' : '')}</div>`}`;
   }
 
+  const session = (i, s) => `<div class="sess"><b>${esc(s.title)}</b><p class="q">${s.date === TODAY ? 'Today' : day(s.date)}${s.at ? `, ${s.at}` : ''}, ${s.minutes} min${s.in_calendar ? '. In your calendar' : ''}</p><p class="q">${esc(s.how)}</p>
+    <div class="ij-go">${s.kind === 'rehab' ? btn('Done', 'session_done', i.id, `data-session="${s.id}"`, s.date === TODAY ? 'p' : '') : ''}${s.in_calendar ? '' : btn('Add to calendar', 'session_calendar', i.id, `data-session="${s.id}"`)}${btn('Remove', 'session_remove', i.id, `data-session="${s.id}" data-sure="Take this session out of your plan?"`)}</div></div>`;
+  const did = (i, s) => `<div class="sess"><b>✓ ${esc(s.title)}</b><p class="q">Done today, ${s.minutes} min</p><div class="ij-go">${btn('Not done after all', 'session_undo', i.id, `data-session="${s.id}"`)}</div></div>`;
+  const KINDS = {rehab: ['Rehab', 'Exercises for this injury'], core: ['Core strength', 'Keeps you strong while it heals'], legs: ['Leg strength', 'Split squats, deadlifts and calf raises']};
+  function planner(i) {
+    const at = i.sessions.find(s => s.at)?.at || '18:00';
+    return `<form class="plan" data-do="plan" data-id="${i.id}" data-shut="plan-${i.id}"><fieldset><legend>What kind</legend>${['rehab', ...STRENGTH].map((k, n) => `<label class="opt"><input type="radio" name="kind" value="${k}" ${n ? '' : 'checked'}><span>${KINDS[k][0]}<br><small>${KINDS[k][1]}</small></span></label>`).join('')}</fieldset>
+      <fieldset class="moves"><legend>Exercises</legend>${i.choices.map(c => `<label class="opt"><input type="checkbox" name="exercises" data-many value="${esc(c.text)}" ${c.mine ? 'checked' : ''}><span>${esc(c.text)}${c.mine ? ' <small>on your to-do list</small>' : ''}</span></label>`).join('')}
+        <p class="q" style="margin:0.3rem 0 0.7rem">${i.calm ? "The suggestions are common ones. Go with your physio's if you have some, and stop if it hurts." : "Strengthening usually waits until pain is 3 or below, so there are no suggestions yet. Add what your physio gave you."}</p>
+        <label class="field">Your own, one per line<textarea name="own" maxlength="800" placeholder="Calf raises, 3 × 15"></textarea></label></fieldset>
+      <fieldset><legend>Which days</legend><div class="days">${DAYS.map(d => `<label>${day(d.date, {weekday: 'short'})}<span style="position:relative;display:block"><input type="checkbox" name="days" data-many value="${d.date}" aria-label="${day(d.date, {weekday: 'long', day: 'numeric', month: 'long'})}" ${d.off ? 'disabled' : ''}><b>${Number(d.date.slice(8))}</b></span></label>`).join('')}</div></fieldset>
+      <div class="two"><label class="field">Start time<input type="time" name="at" value="${at}" required></label><label class="field">Minutes<input type="number" name="minutes" value="20" min="5" max="90" inputmode="numeric" required></label></div>
+      <label class="opt" style="margin-bottom:0.8rem"><input type="checkbox" name="calendar" value="1" checked><span>Add to my Google Calendar too</span></label><button class="p">Add to my plan</button></form>`;
+  }
+  const work = i => `<h3>Rehab and strength sessions</h3>${i.did.map(s => did(i, s)).join('')}${i.sessions.map(s => session(i, s)).join('') || (i.did.length ? '' : '<p class="q">None planned yet.</p>')}
+    ${i.did_week ? `<p class="q">${i.did_week} rehab session${i.did_week === 1 ? '' : 's'} done in the last 7 days.</p>` : ''}${fold(`plan-${i.id}`, '<b>Plan sessions</b>', planner(i))}`;
+
   const card = i => `<section class="ij ${tone(i.pain)}" id="${i.id}"><div class="ij-top"><div><h2>${esc(i.name)}</h2><p class="q">${i.what && i.area !== 'other' ? esc(i.what) + '. ' : ''}${i.days ? `${days(i.days)} so far` : 'Started today'}${i.flares ? '. It came back' : ''}${i.trend ? `. ${TREND[i.trend]}` : ''}</p></div>
       <div class="ij-n" aria-label="Pain ${i.pain} out of 10">${i.pain}<small>/10</small></div></div>
     <ol class="way" aria-label="Stages">${i.path.map(p => `<li class="${p.state}" ${p.state === 'now' ? 'aria-current="step"' : ''}>${p.label}</li>`).join('')}</ol>
@@ -47,6 +71,7 @@
     ${i.step ? `<h3>Your next run, ${Math.min(i.step.done + 1, i.step.of)} of ${i.step.of}</h3><p><b>${esc(i.step.title)}.</b> ${esc(i.step.how)} Stop if it hurts more than 3 out of 10.</p>
       <p class="q" style="margin-top:0.3rem">${i.step.waiting ? "You've run on it. Tomorrow's score decides whether to go up a step." : 'A run counts once you score 3 or below the day after. Runs come in from your watch.'}</p>
       ${i.readings.at(-1).run || i.rated_days_ago ? '' : `<div class="ij-go">${btn('I ran without my watch today', 'score', i.id, `data-pain="${i.pain}" data-run="1"`)}</div>`}` : ''}
+    ${work(i)}
     <h3>To do</h3>${todos(i, true) || '<p class="q">Nothing yet. Add your exercises or an appointment, and you\'ll be reminded.</p>'}
     ${i.ideas.length ? `<p class="q" style="margin-top:0.8rem">Common ones for this. Go with your physio's if you have some, and stop if it hurts.</p><div class="ij-go">${i.ideas.map(t => btn(`+ ${esc(t)}`, 'todo_add', i.id, `data-text="${esc(t)}" data-every="alternate"`)).join('')}</div>` : ''}
     ${i.physio ? `<h3>Worth seeing a physio</h3><p>It's bad enough, or has gone on long enough, to get it looked at.</p><div class="ij-go">${btn("I've had it looked at", 'physio', i.id)}</div>` : ''}
@@ -59,14 +84,14 @@
     <div class="ij-go"><a class="ij-b" href="/chat?from=/injuries&ask=${encodeURIComponent(i.area === 'other' ? `Injury update, ${i.name}: ` : `My ${i.name.toLowerCase()} is now `)}">Tell your coach</a></div></section>`;
 
   const gone = i => fold(`old-${i.id}`, `${esc(i.name)}, ${days(i.days)}, healed ${day(i.healed, full)}`, `${i.what && i.area !== 'other' ? `<p class="q">${esc(i.what)}</p>` : ''}${i.flares ? `<p class="q">It came back ${i.flares === 1 ? 'once' : `${i.flares} times`} before that.</p>` : ''}${i.closings.map(told).join('')}${chart(i)}${log(i)}<div class="ij-go">${remove(i)}</div>`);
-  let AREAS = [], TODAY = '';
+  let AREAS = [], TODAY = '', DAYS = [], STRENGTH = [];
 
-  function draw(D) {
-    AREAS = D.areas; TODAY = D.today;
+  function draw(D, sent) {
+    AREAS = D.areas; TODAY = D.today; DAYS = D.days; STRENGTH = D.strength;
     const watched = D.healed.filter(i => i.watch), root = $('root');
     const flags = fresh => D.trends.filter(t => t.fresh === fresh).map(t => `<section class="ij flag ${t.tone}"><h2>${esc(t.title)}</h2><p>${esc(t.text)}</p></section>`).join('');  // new ones go first
     root.className = '';
-    root.innerHTML = `<p class="ij-err"></p>${flags(true)}
+    root.innerHTML = `<p class="ij-err"></p>${D.said ? `<section class="ij ij-said" role="status" tabindex="-1"><p>${esc(D.said)}</p></section>` : ''}${flags(true)}
       ${D.active.map(card).join('') || '<section class="ij"><h2>Nothing being tracked</h2><p class="q">Good. If that changes, say so early: a few easy days now beats weeks off later.</p></section>'}
       ${watched.map(i => `<section class="ij" id="${i.id}"><h2>${esc(i.name)}: keeping an eye on it</h2><p class="q">Day ${Math.min(i.watch.day, i.watch.of)} of ${i.watch.of} since it healed.${i.watch.due ? ' Time for a check.' : ''}</p>${watching(i)}</section>`).join('')}
       ${flags(false)}
@@ -75,6 +100,8 @@
         <label class="field">Anything else<input name="note" maxlength="300" placeholder="Sore going downstairs"></label><button class="p">Track it</button></form></details>`}</section>
       ${D.healed.length ? `<section class="ij"><h2>History</h2>${D.healed.map(gone).join('')}</section>` : ''}
       <p class="sub" style="margin-top:1rem">This is a record, not medical advice. For severe pain, swelling, numbness or anything that won't take weight, get it seen.</p>`;
+    if (D.said) root.querySelector('.ij-said').scrollIntoView({block: 'center'});
+    if (!sent || !['todo_add', 'todo_tick', 'todo_remove', 'physio', 'fine'].includes(sent.do)) CalendarPrompt.show($('cal-prompt'));  // it can have changed the plan
   }
 
   InjuryCards.wire($('root'), draw);

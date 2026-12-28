@@ -26,6 +26,10 @@ def build(d=None, s=None, food=(), habits=(), old=(), now=NOW):
     return insights.build(now, d or day(), s if s is not None else stats(), list(food), list(habits), list(old))
 
 
+def shift(rows, days):
+    return [{**r, "date": (date.fromisoformat(r["date"]) + timedelta(days=days)).isoformat()} for r in rows]
+
+
 def by(cards):
     return {c["key"]: c for c in cards}
 
@@ -51,7 +55,8 @@ def test_a_rising_resting_heart_rate_is_raised():
     s = stats()
     for r in s[:7]:
         r["rhr"] = 55
-    assert by(build(s=s))["rhr"]["tone"] == "warn" and "rhr" not in by(build())
+    decks = [by(build(s=shift(s, i), now=NOW + timedelta(days=i))) for i in range(2)]
+    assert [d["rhr"]["tone"] for d in decks if "rhr" in d] == ["warn"] and "rhr" not in by(build())  # every other day
 
 
 def test_protein_is_compared_with_the_goal():
@@ -62,12 +67,33 @@ def test_protein_is_compared_with_the_goal():
     assert "ate" not in by(build(day(fuel=fuel), food=[{**ate, "date": "2026-12-22"}]))
 
 
-def test_the_deck_is_short_and_the_slow_stories_take_turns():
-    race = {"name": "Lake 62", "days": 146, "rating": {"rag": "amber", "weakest": "Run distance", "parts": [{"name": "Run distance", "text": "Longest is 5.8 km."}]}}
-    weight = {"kg": 90.1, "to_go_kg": 8.1, "rate_kg_week": -0.3, "status": "on_track", "note": "Steady."}
-    full = day(next_race=race, weight=weight, basics=[{"label": "Steps", "have": "5,900", "goal": "8,000 a day", "pct": 74}], fuel={"protein_g": 162, "kcal": 2100, "label": "Easy", "why": "Light."})
-    old = [{"date": "2026-12-01", "text": "Coffee"}]
-    decks = [set(by(build({**full, "date": (NOW + timedelta(days=i)).date().isoformat()}, s=[{**r, "date": (date.fromisoformat(r["date"]) + timedelta(days=i)).isoformat()} for r in stats()],
-                          old=old, now=NOW + timedelta(days=i)))) for i in range(6)]
-    assert all(3 <= len(d) <= insights.MOST and {"ready", "training"} <= d for d in decks) and len({frozenset(d) for d in decks}) > 1
-    assert "race" in by(build(day(next_race={**race, "days": 5})))
+def full_day(i, verdict="go"):
+    """Nothing going wrong and nothing changing: the hardest morning to say something new."""
+    now = NOW + timedelta(days=i)
+    race = {"name": "Lake 62", "days": 146 - i, "rating": {"rag": "amber", "weakest": "Run distance", "parts": [{"name": "Run distance", "text": "Longest is 5.8 km."}]}}
+    hurt = {"id": "k", "name": "Left knee", "days": 9 + i, "pain": 2, "trend": "easing", "stage_label": "Build strength", "effect": "Running waits.", "readings": [{"pain": 3}, {"pain": 2}],
+            "actions": [{"kind": "score", "title": "How's your left knee?", "why": "It was 2."}]}
+    d = day(readiness={"verdict": verdict, "headline": "Good to go", "advice": "Do today's session as planned."}, extras=[{"title": "Easy ride", "minutes": 40, "how": "Light."}], next_race=race, injuries=[hurt],
+            injury_trends=[{"key": "side", "fresh": False, "tone": "info", "title": "Mostly the left", "text": "3 of 4."}], weight={"kg": 90.1, "to_go_kg": 8.1, "rate_kg_week": -0.3, "status": "on_track", "note": "Steady."},
+            basics=[{"label": "Steps", "have": "5,900", "goal": "8,000 a day", "pct": 74}, {"label": "Sleep", "have": "6 h 30", "goal": "7 h", "pct": 80}], fuel={"protein_g": 162, "kcal": 2100, "label": "Easy", "why": "Light."})
+    acts = [{"activity_type": k, "date": (now.date() - timedelta(days=n)).isoformat(), "distance_m": 5000 + n, "duration_s": 3600} for n in range(1, 56, 4) for k in ("running", "road_biking")]
+    return insights.build(now, {**d, "date": now.date().isoformat()}, shift(stats(), i), [{"date": (now.date() - timedelta(days=1)).isoformat(), "calories_eaten": 1900, "protein_g": 155}],
+                          [{"label": "Screens off", "links": [{"good": True, "text": "slept longer", "days": 9, "note": ""}]}], [{"date": "2026-12-01", "text": "Coffee"}], acts)
+
+
+def test_the_deck_is_never_yesterdays():
+    decks = [full_day(i) for i in range(30)]
+    assert all(5 <= len(d) <= insights.MOST and "training" in by(d) for d in decks)
+    for a, b in zip(decks, decks[1:]):
+        same = {(c["key"], c["title"]) for c in a} & {(c["key"], c["title"]) for c in b}
+        assert {k for k, _ in same} == {"training"}  # which is about a different day's session
+    seen = {k for d in decks for k in by(d) if not k.startswith("tip-")}
+    assert {"ready", "race", "weight", "habit", "week", "fuel", "ate", "pattern", "grateful", "month", "longest", "sleep-week", "injury-k", "injury-side"} <= seen  # everyone gets a turn
+    assert full_day(3) == full_day(3)
+
+
+def test_what_cannot_wait_is_there_every_day():
+    race = {"name": "Lake 62", "days": 5, "rating": {}}
+    for i in range(6):
+        now = NOW + timedelta(days=i)
+        assert {"ready", "race"} <= set(by(build(day(next_race=race), shift(stats(sleep_total_hr=5.0), i), now=now)))

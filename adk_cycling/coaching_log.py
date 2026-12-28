@@ -70,6 +70,7 @@ def get_insights(
     email: str,
     weeks: int = 52,
     category: str = "",
+    limit: int = 100,
 ) -> str:
     """Query recent coaching log entries from BigQuery.
 
@@ -78,6 +79,7 @@ def get_insights(
         email: User email to filter by.
         weeks: How many weeks back to look (default 52).
         category: Optional category filter (e.g. "milestone", "recommendation").
+        limit: The most entries to return, newest first.
 
     Returns:
         Formatted string of coaching log entries, or a "no entries" message.
@@ -92,7 +94,7 @@ def get_insights(
               AND date >= DATE_SUB(CURRENT_DATE(), INTERVAL {weeks * 7} DAY)
               {cat_filter}
             ORDER BY timestamp DESC
-            LIMIT 200
+            LIMIT {int(limit)}
         """
         client = bigquery.Client(project=project_id)
         results = client.query(sql).result()

@@ -332,11 +332,8 @@
       { text: "The people who are crazy enough to think they can change the world are the ones who do.", author: "Steve Jobs" },
     ];
 
-    // Deterministic daily shuffle using the date as a seed (LCG)
-    function dailySeed() {
-      const d = new Date();
-      return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-    }
+    // Always the same shuffle, starting 7 further on each day. 7 shares no factor with the
+    // number of quotes, so no day opens on one that's been first until they all have.
     function seededShuffle(arr, seed) {
       const a = [...arr];
       let s = seed >>> 0;
@@ -348,8 +345,9 @@
       return a;
     }
 
-    const QUOTES = seededShuffle(ALL_QUOTES, dailySeed());
-    let qi = 0, timer = null;
+    const QUOTES = seededShuffle(ALL_QUOTES, 2027), now = new Date();
+    const today = Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 864e5) * 7 % QUOTES.length;
+    let qi = today, timer = null;
     const textEl   = document.getElementById('quote-text');
     const authEl   = document.getElementById('quote-author');
     const fillEl   = document.getElementById('quote-progress-fill');
@@ -363,7 +361,7 @@
         authEl.textContent = '— ' + QUOTES[qi].author;
         textEl.style.opacity = '1'; authEl.style.opacity = '1';
       }, 250);
-      fillEl.style.width = ((qi + 1) / QUOTES.length * 100) + '%';
+      fillEl.style.width = (((qi - today + QUOTES.length) % QUOTES.length + 1) / QUOTES.length * 100) + '%';
     }
 
     function startTimer() {
@@ -381,7 +379,7 @@
     card.addEventListener('mouseenter', () => clearInterval(timer));
     card.addEventListener('mouseleave', startTimer);
 
-    showQuote(0);
+    showQuote(today);
     startTimer();
   })();
 
@@ -784,7 +782,7 @@
     if (!left.length) return;
     document.getElementById('cu-n').textContent = left.length + (document.querySelector('#cal-prompt li') ? 1 : 0);  // it has a card too
     document.getElementById('cu-t').textContent = done.length ? 'Finish catching up' : 'Catch up on today';
-    document.getElementById('cu-s').textContent = left.slice(0, 3).map(c => c.label).join(', ');
+    document.getElementById('cu-s').textContent = left.slice(0, 2).map(c => c.title).join('. ');
   }
 
   // Reads the whole history, so it arrives after the rings rather than holding them up.

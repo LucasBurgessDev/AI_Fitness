@@ -10,9 +10,12 @@ steps:
       - --cache-from
       - europe-west2-docker.pkg.dev/$PROJECT_ID/health-jobs/cycling-coach:latest
       - -t
-      - europe-west2-docker.pkg.dev/$PROJECT_ID/health-jobs/cycling-coach:latest
+      - europe-west2-docker.pkg.dev/$PROJECT_ID/health-jobs/$_IMAGE:latest
       - .
 images:
-  - europe-west2-docker.pkg.dev/$PROJECT_ID/health-jobs/cycling-coach:latest
+  - europe-west2-docker.pkg.dev/$PROJECT_ID/health-jobs/$_IMAGE:latest
+# Dev builds on the live image's layers, so the Python packages aren't built and stored again each time.
+substitutions:
+  _IMAGE: cycling-coach
 options:
   logging: GCS_ONLY

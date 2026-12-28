@@ -825,9 +825,10 @@ async def api_injuries(request: Request):
 
 @app.post("/api/injuries")
 async def api_injuries_update(request: Request):
-    """One tap on an injury card: {do, id, ...}, see injuries.act. do=new starts tracking one.
-    Answers with the whole list, so the page can redraw from it."""
-    _require_session(request)
+    """One tap on an injury card: {do, id, ...}, see injuries.act. do=new starts tracking one,
+    do=plan puts rehab or strength in the plan and calendar, do=session_* changes one of those.
+    Answers with the whole list, so the page can redraw from it, and what to say in "said"."""
+    session, said = _require_session(request), ""
     import asyncio
     import garmin_send
     import season_data
@@ -836,6 +837,10 @@ async def api_injuries_update(request: Request):
         if body.get("do") == "new":
             change = {k: body.get(k) or "" for k in ("area", "side", "what", "note", "started", "avoid")}
             await asyncio.to_thread(season_data.save_injury, {**change, "pain": int(body.get("pain") or -1), "status": "active"})
+        elif body.get("do") == "plan":
+            said = await asyncio.to_thread(season_data.plan_for_injury, session["email"], body)
+        elif body.get("do") in ("session_done", "session_undo", "session_remove", "session_calendar"):
+            said = await asyncio.to_thread(season_data.act_on_session, session["email"], body["do"], body)
         else:
             await asyncio.to_thread(season_data.act_on_injury, str(body.get("do")), body)
     except (AttributeError, TypeError, ValueError) as exc:
@@ -845,7 +850,7 @@ async def api_injuries_update(request: Request):
         LOGGER.exception("Injury save failed: %s", exc)
         raise HTTPException(status_code=503, detail="Couldn't save. Nothing was changed.")
     await asyncio.to_thread(garmin_send.ask)  # it can change today's session
-    return await _season_json("get_injuries")
+    return await _season_json("get_injuries", said)
 
 
 @app.post("/api/week")

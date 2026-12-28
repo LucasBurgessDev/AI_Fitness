@@ -41,7 +41,10 @@ class Unavailable(Exception):
 # ── What to send ─────────────────────────────────────────────────────────────
 
 def parts(session: dict) -> list[dict]:
-    """One app session as what gets recorded: a brick is a ride and then a run."""
+    """One app session as what gets recorded: a brick is a ride and then a run. Rehab
+    is ticked off in the app, so it doesn't go on the watch."""
+    if session["kind"] == "rehab":
+        return []
     s = {k: session[k] for k in ("id", "date", "title", "kind", "minutes")} | {"how": session.get("how") or "", "work": session.get("work")}
     if s["kind"] != "brick":
         return [s]

@@ -57,8 +57,8 @@
           const D = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(D.detail || D.error || "Couldn't save. Try again.");
           const open = [...box.querySelectorAll('details[open][data-k]')].map(d => d.dataset.k).filter(k => k !== from.dataset.shut);
-          const same = ['do', 'id', 'pain', 'todo'].filter(k => from.dataset[k]).map(k => `[data-${k}="${CSS.escape(from.dataset[k])}"]`).join('');
-          draw(D);
+          const same = ['do', 'id', 'pain', 'todo', 'session'].filter(k => from.dataset[k]).map(k => `[data-${k}="${CSS.escape(from.dataset[k])}"]`).join('');
+          draw(D, body);
           open.forEach(k => { const d = box.querySelector(`details[data-k="${CSS.escape(k)}"]`); if (d) d.open = true; });
           box.querySelector(same)?.focus({preventScroll: true});
         } catch (e) { const p = err(); p.setAttribute('role', 'alert'); p.textContent = e.message; p.scrollIntoView({block: 'nearest'}); }
@@ -66,7 +66,9 @@
       }
       const data = el => { const {sure, shut, ...d} = el.dataset; return d; };
       box.addEventListener('click', e => { const b = e.target.closest('button[data-do]'); if (b) send(b, data(b)); });
-      box.addEventListener('submit', e => { const f = e.target.closest('form[data-do]'); if (!f) return; e.preventDefault(); send(f, {...data(f), ...Object.fromEntries(new FormData(f))}); });
+      box.addEventListener('submit', e => { const f = e.target.closest('form[data-do]'); if (!f) return; e.preventDefault(); const fd = new FormData(f), all = {};
+        for (const k of new Set([...f.querySelectorAll('[data-many]')].map(x => x.name))) all[k] = fd.getAll(k);  // tick lists
+        send(f, {...data(f), ...Object.fromEntries(fd), ...all}); });
     }
 
     // The short cards. `list` is active injuries plus healed ones due a check.

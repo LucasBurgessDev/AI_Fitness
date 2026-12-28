@@ -9,6 +9,7 @@ import threading
 import time
 
 from google.adk.agents import LlmAgent
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
@@ -18,6 +19,7 @@ from google.genai.types import Content, GenerateContentConfig, Part, ThinkingCon
 
 import bq_cache
 import coach_cards
+import coach_costs
 import coach_tools
 import profile as profile_store
 
@@ -58,7 +60,7 @@ def query_garmin_data(sql: str, safe: bool = False) -> str:
               queries we control — not arbitrary caller-authored SQL.
 
     Returns:
-        Query results as a formatted string, or an error message.
+        A table with | between columns, 200 rows at most, or an error message.
     """
     cached = bq_cache.get(sql)
     if cached is not None:
@@ -69,13 +71,8 @@ def query_garmin_data(sql: str, safe: bool = False) -> str:
     attempt_sql = sql
     for _ in range(12 if safe else 1):
         try:
-            results = client.query(attempt_sql).result()
-            rows = [dict(row) for row in results]
-            if not rows:
-                result = "Query returned no results."
-            else:
-                # Format as a readable table summary
-                result = "\n".join(str(row) for row in rows)
+            limit = bigquery.QueryJobConfig(maximum_bytes_billed=coach_costs.MAX_SCAN)
+            result = coach_costs.table(dict(row) for row in client.query(attempt_sql, job_config=limit).result())
             bq_cache.put(sql, result)
             return result
         except Exception as e:
@@ -606,7 +603,7 @@ def get_daily_readiness() -> str:
     import season_data
     d = season_data.get_today()
     keep = ("date", "readiness", "sessions", "extras", "done", "week", "fuel", "weight", "basics", "next_race", "body", "injuries")
-    return json.dumps({"stage": d["phase"]["label"], **{k: d[k] for k in keep}}, default=str)
+    return json.dumps({"stage": d["phase"]["label"], **{k: d[k] for k in keep}}, default=str, separators=(",", ":"))
 
 
 def get_race_season() -> str:
@@ -617,7 +614,7 @@ def get_race_season() -> str:
     Estimates are rough; always present them as a range (low_s to high_s).
     """
     import season_data
-    return json.dumps(season_data.get_season(), default=str)
+    return json.dumps(season_data.get_season(), default=str, separators=(",", ":"))
 
 
 # ---------------------------------------------------------------------------
@@ -873,8 +870,8 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
     def get_coaching_log(weeks: int = 52, category: str = "") -> str:
         """Retrieve past coaching insights from the persistent coaching log.
 
-        Call at the start of a new conversation, when the user asks about past advice or
-        progress, or before repeating a recommendation. Use the log for continuity.
+        The newest entries are already at the top of a conversation. Call this for older
+        ones, when the user asks about past advice or progress.
 
         Args:
             weeks: How many weeks back to look (default 52 = one year).
@@ -923,10 +920,15 @@ def _make_runner(instruction: str, user_email: str = "", session_id: str = "") -
         name="health_coach",
         instruction=instruction,
         tools=tools,
+        before_model_callback=_slim_history,
         generate_content_config=GenerateContentConfig(
             thinking_config=ThinkingConfig(thinking_level=os.environ.get("COACH_THINKING", "low"))),
     )
     return Runner(agent=agent, app_name=_APP_NAME, session_service=_session_service)
+
+
+def _slim_history(callback_context, llm_request) -> None:
+    llm_request.contents = coach_costs.slim(llm_request.contents)
 
 
 def _get_runner(session_id: str, user_email: str = "") -> Runner:
@@ -1003,7 +1005,7 @@ async def _prepare_session(session_id: str, user_email: str, message: str) -> st
         preamble_parts.append(restore_ctx)
     try:
         log_ctx = coaching_log_mod.get_insights(
-            project_id=PROJECT_ID, email=user_email, weeks=8
+            project_id=PROJECT_ID, email=user_email, weeks=8, limit=30
         )
         if log_ctx and "No coaching log entries found" not in log_ctx and "Error" not in log_ctx:
             preamble_parts.append(log_ctx)
@@ -1080,11 +1082,13 @@ async def run_agent_stream(
     cards: list[dict] = []
     response_parts: list[str] = []
     written: list[str] = []
+    used = coach_costs.Tally()
+    gave_up = ""
 
     try:
         async for event in runner.run_async(
             user_id="user", session_id=session_id, new_message=content,
-            run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+            run_config=RunConfig(streaming_mode=StreamingMode.SSE, max_llm_calls=coach_costs.MAX_STEPS),
         ):
             parts = (event.content.parts if event.content else None) or []
             if getattr(event, "partial", False):
@@ -1093,6 +1097,7 @@ async def run_agent_stream(
                     written.append(text)
                     yield {"type": "delta", "text": text}
                 continue
+            used.add(event.usage_metadata)
             for part in parts:
                 fc = getattr(part, "function_call", None)
                 if fc and getattr(fc, "name", None):
@@ -1108,6 +1113,9 @@ async def run_agent_stream(
                         yield {"type": "card", "card": card}
             if event.is_final_response():
                 response_parts.extend(p.text for p in parts if p.text and not getattr(p, "thought", False))
+    except LlmCallsLimitExceededError:
+        LOGGER.warning("Coach stopped after %d steps", coach_costs.MAX_STEPS)
+        gave_up = "That took more looking up than I can do in one go. Try asking for one part of it."
     except (GeneratorExit, asyncio.CancelledError):
         # The user pressed stop or left. Keep what they saw.
         if user_email:
@@ -1115,8 +1123,10 @@ async def run_agent_stream(
                 target=_save_exchange, args=(user_email, session_id, message, _split_next("".join(written))[0], photos, cards), daemon=True,
             ).start()
         raise
+    finally:
+        LOGGER.info("Coach usage: %s", used)
 
-    response_text, follow_ups = _split_next("".join(response_parts))
+    response_text, follow_ups = _split_next("".join(response_parts) or gave_up)
     if not response_text and not cards:
         response_text = "I couldn't put an answer together. Try asking again."
 

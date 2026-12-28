@@ -23,7 +23,7 @@ import duathlon as du
 import quality
 
 LOGGER = logging.getLogger(__name__)
-KINDS = {"run": "run", "ride": "ride", "brick": "brick", "strength": "strength"}
+KINDS = {"run": "run", "ride": "ride", "brick": "brick", "strength": "strength", "rehab": "rehab"}
 OFF_START, WORK_START, LATEST_END = "10:00", "17:30", 21 * 60 + 30
 SAME_LENGTH = 10   # minutes of difference not worth a prompt
 NEAR_DAYS = 6
@@ -34,7 +34,7 @@ KEEP_DAYS = 30
 
 def kind_of(title: str, session_id: str = "") -> Optional[str]:
     """Which sport an event is, or None if it isn't one of the plan's sessions."""
-    m = re.match(r"(?:app|you)-\d{4}-\d\d-\d\d-(run|ride|brick|strength)\b", session_id)
+    m = re.match(r"(?:app|you)-\d{4}-\d\d-\d\d-(run|ride|brick|strength|rehab)\b", session_id)
     if m:
         return m[1]
     t = title.lower().strip()
@@ -107,7 +107,7 @@ def pair_up(events: list[dict], sessions: list[dict]) -> tuple[list[tuple[dict, 
              lambda e, s: e["kind"] == s["kind"] and away(e, s) <= NEAR_DAYS
              and bool(e["session"] or e["kind"] != "strength" and arrange.monday_of(du._d(e["date"])) == arrange.monday_of(du._d(s["date"]))),
              # A run swapped for a ride. Strength shares days with both, so it's never the swap.
-             lambda e, s: e["date"] == s["date"] and "strength" not in (e["kind"], s["kind"])]
+             lambda e, s: e["date"] == s["date"] and not {"strength", "rehab"} & {e["kind"], s["kind"]}]
     for test in tests:
         for _, i, j in sorted((away(e, s), i, j) for i, e in enumerate(ev) for j, s in enumerate(ss) if test(e, s)):
             if ev[i] is not None and ss[j] is not None:
@@ -248,6 +248,30 @@ def record(event_id: str, title: str, day: str, session_id: str = "", calendar_i
         _keep({event_id: _entry(kind, day, session_id, calendar_id, calendar_name)})
     except Exception as exc:
         LOGGER.warning("Calendar event not noted, so it won't follow the plan: %s", exc)
+
+
+def add(email: str, sessions: list[dict]) -> str:
+    """Put these sessions in their usual calendar, each at its own "at" time. Returns what
+    went wrong, or "" if they're all in. The plan already has them, so nothing is raised."""
+    import calendar_store
+    try:
+        cal = calendar_store.default_calendar()
+        keep, why = {}, ""
+        for s in sessions:
+            eid = uuid4().hex
+            r = calendar_store.create_event_for_session(email, {"title": name_for(s), "date": s["date"], "target_duration_min": s["minutes"], "note": s.get("how") or ""},
+                                                        start_time=s["at"], event_id=eid, calendar_id=cal["id"])
+            if not r["ok"]:
+                why = ("your calendar isn't connected. Sign out and back in to connect it." if r.get("not_connected") else
+                       f"you can't add events to {cal['name']}." if r.get("denied") else "Google Calendar didn't accept it. Try again in a minute.")
+                break
+            keep[eid] = _entry(s["kind"], s["date"], s["id"], cal["id"], "" if cal["id"] == "primary" else cal["name"])
+        if keep:
+            _keep(keep)
+        return why
+    except Exception as exc:
+        LOGGER.error("Calendar add failed: %s", exc)
+        return "Google Calendar couldn't be reached. Try again in a minute."
 
 
 def _from_chats(email: str) -> dict[str, dict]:

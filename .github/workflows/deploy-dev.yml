@@ -71,6 +71,7 @@ jobs:
         uses: opentofu/setup-opentofu@v1
         with:
           tofu_version: "1.9.0"
+          tofu_wrapper: false
 
       - name: Cache OpenTofu providers
         uses: actions/cache@v4
@@ -105,8 +106,22 @@ jobs:
             "projects/$PROJECT_ID/datasets/garmin/routines/fill_missing_biometrics" >/dev/null 2>&1
           exit 0
 
+      - name: Show stored builds
+        run: |
+          gcloud artifacts docker images list "$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO" \
+            --format="value(package.basename(),createTime.date('%Y-%m-%d'))" | sort | uniq -c || true
+          gcloud artifacts repositories describe "$AR_REPO" --location "$REGION" --format="value(sizeBytes)" || true
+
       - name: OpenTofu Apply (dev)
-        run: tofu -chdir=terraform apply -var="env=dev" -auto-approve
+        # The check-in, food and skin tables are in here, and a changed column can mean
+        # wiping and rebuilding one. Nothing is applied if anything would be deleted.
+        working-directory: terraform
+        run: |
+          tofu plan -var="env=dev" -out=tfplan
+          tofu show -json tfplan > plan.json
+          jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "Would delete or replace: \(.address)"' plan.json
+          jq -e '[.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0' plan.json
+          tofu apply tfplan
 
   deploy-pipeline:
     name: Deploy Garmin Pipeline (dev)
@@ -182,7 +197,8 @@ jobs:
         run: |
           gcloud builds submit adk_cycling/ \
             --project "$PROJECT_ID" \
-            --tag "$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/cycling-coach-dev:latest" \
+            --config adk_cycling/cloudbuild.yaml \
+            --substitutions _IMAGE=cycling-coach-dev \
             --service-account "projects/$PROJECT_ID/serviceAccounts/$SA_EMAIL" \
             --gcs-source-staging-dir="gs://$BUCKET/cloudbuild_source" \
             --gcs-log-dir="gs://$BUCKET/cloudbuild_logs"

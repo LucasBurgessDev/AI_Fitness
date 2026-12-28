@@ -194,8 +194,8 @@ def test_a_niggle_nobody_is_tracking():
 def test_a_new_pattern_leads_the_deck_and_an_old_one_takes_turns():
     pat = lambda fresh: {"key": "again-knee", "tone": "warn", "title": "Knee: second time in a year", "text": "x", "fresh": fresh}
     keys = lambda fresh, d: [c["key"] for c in insights.build(datetime(2026, 12, d, 8), plain_day(injury_trends=[pat(fresh)]), stats(), [], [], [])]
-    assert keys(True, 24)[:3].count("injury-again-knee") == 1
-    assert "injury-again-knee" in keys(False, 23) + keys(False, 24)
+    assert sorted("injury-again-knee" in keys(True, d)[:3] for d in (23, 24)) == [False, True]
+    assert sum("injury-again-knee" in keys(False, d) for d in (22, 23, 24)) == 1
 
 
 # ── Reminders ──
