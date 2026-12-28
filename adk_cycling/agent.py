@@ -667,7 +667,7 @@ def _build_instruction(p: dict) -> str:
         age=p.get("age", ""),
         wpkg=wpkg,
         goals=p.get("goals", ""),
-        equipment=p.get("equipment", ""),
+        equipment=p.get("equipment", "") + (f"\n\nThey run {p['runs']} when training outside, so suggest clothing to match." if p.get("runs") else ""),
         location_name=(p.get("location") or {}).get("place_name", "Putney, London"),
         plan_creation_note=plan_creation_note,
         weekly_cycling_km_target=weekly_cycling_km_target,

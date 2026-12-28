@@ -96,6 +96,7 @@
         <label class="field">Cycling power (watts)<input type="number" inputmode="numeric" name="ftp" data-stat min="50" max="600" step="1" value="{{ num(profile.ftp) }}" required><small>Called FTP in Garmin and Zwift</small></label>
       </div>
       <label class="field">Where you live<input type="text" name="location_place" value="{{ (profile.location or {}).get('place_name', '') }}" placeholder="Putney, London"><small>Used to check the weather for outdoor sessions</small></label>
+      <label class="field">In the cold, you run<select name="runs">{% for v, t in [('warm', 'Warm'), ('', 'About average'), ('cold', 'Cold')] %}<option value="{{ v }}" {% if v == (profile.runs or '') %}selected{% endif %}>{{ t }}</option>{% endfor %}</select><small>Used to pick what to wear outside</small></label>
       <fieldset class="days"><legend>Days you usually cycle to work</legend><input type="hidden" name="commute_shown" value="true">
         {% for d in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] %}<label><input type="checkbox" name="commute_{{ loop.index0 }}" value="true" {% if loop.index0 in (profile.commute_days or []) %}checked{% endif %}><span>{{ d }}</span></label>{% endfor %}
         <small>Training is planned around these. Tell your coach when a week is different.</small></fieldset>

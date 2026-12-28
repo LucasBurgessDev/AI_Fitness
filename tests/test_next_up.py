@@ -55,13 +55,13 @@ def test_refuel_only_just_after_real_training():
 
 def test_evening_covers_food_in_one_go():
     r = go("21:00", race=RACE, steps=8000)
-    assert [t["key"] for t in r["tasks"]] == ["evening"] and "what you ate" in r["tasks"][0]["why"]
+    assert [t["key"] for t in r["tasks"]] == ["evening"] and any("what you ate" in x for x in r["tasks"][0]["do"])
     assert keys("21:00", evening=True, race=RACE, steps=8000) == ["food"]
 
 
 def test_all_done_looks_to_tomorrow():
     r = go("22:00", evening=True, food_today=True, race=RACE, steps=8000, tomorrow=[{"title": "Long run"}])
-    assert r["tasks"] == [] and "Long run" in r["clear"]["why"]
+    assert r["tasks"] == [] and any("long run" in x for x in r["clear"]["do"])
     assert r["done"] == ["Morning check-in", "Food", "Evening check-in", "8,000 steps"]
 
 
@@ -95,7 +95,7 @@ def test_steps_stop_at_evening():
 def test_reasons_come_from_the_data():
     r = go("08:00", morning=False, because="You only slept 4 h.", race=RACE)["tasks"][0]
     assert r["why"].startswith("You only slept 4 h. Now add")
-    assert go("10:00", sessions=[RUN], because="You slept 7 h.", race=RACE)["tasks"][0]["why"] == "You slept 7 h. Easy."
+    assert go("10:00", sessions=[RUN], because="You slept 7 h.", race=RACE)["tasks"][0]["why"] == "You slept 7 h. Easy running builds endurance and tougher legs without wearing you out."
     assert "down to 18" in go("17:30", sessions=[RUN], watch={"body_battery": 18}, race=RACE)["tasks"][0]["why"]
 
 
@@ -114,3 +114,27 @@ def test_bedtime():
 def test_evening_follows_the_reminder():
     assert evening_starts("21:30") == 20.5 and clock(20.5) == "8:30 pm" and evening_starts(None) == 20
     assert go("12:00")["later"] == {"title": "Evening check-in", "when": "from 8 pm"}
+
+
+def test_every_card_says_what_why_and_how():
+    act = {"activity_type": "running", "date": ISO, "start_time_local": f"{ISO} 12:00:00", "duration_s": 2400}
+    hurt = [{"id": "k", "actions": [{"kind": k, "title": "Knee", "why": "Because."}]} for k in ("score", "stage", "check", "todo", "physio")]
+    seen = set()
+    for hour in range(4, 24):
+        for verdict in ("go", "ease", "swap", "rest"):
+            for days in (None, 0, 1, 30):
+                for filled in (True, False):
+                    now = DAY.replace(hour=hour) + timedelta(days=4 if filled else 0)  # Sunday brings the weekly ones
+                    day = {"readiness": {"verdict": verdict, "headline": "Today", "advice": "You slept 5 h. Walk.", "because": "You slept 5 h."}, "sessions": [RUN], "extras": [], "done": [],
+                           "fuel": {"kcal": 2300}, "body": None, "next_race": {"name": "Sprint", "days": days} if days is not None else None, "week": {"days": []}, "week_planned": False, "injuries": hurt}
+                    log = {"morning": filled, "evening": filled, "food_today": False, "food_yesterday": False}
+                    stats = [{"date": now.date().isoformat(), "steps": 5000, "step_goal": 7390, "body_battery": 20, "sleep_total_hr": 5, "avg_stress": 60}] if hour % 2 else []
+                    stats += [{"date": (now.date() - timedelta(days=i)).isoformat(), "avg_stress": 30} for i in range(1, 9)]
+                    for t in next_up(now, day, log, stats, [act], "21:00", 1, "06:30")["tasks"]:
+                        seen.add(t["key"].split("-k")[0])
+                        assert t["title"] and t["why"] and 1 <= len(t["do"]) <= 5 and all(x and not x.endswith(".") for x in t["do"]), t
+    assert len(seen) >= 22, seen
+
+
+def test_a_flat_battery_changes_what_to_do():
+    assert go("17:30", sessions=[RUN], watch={"body_battery": 18}, verdict="ease", race=RACE)["tasks"][0]["do"] == ["Keep it gentle, or move it to tomorrow", "Easy"]

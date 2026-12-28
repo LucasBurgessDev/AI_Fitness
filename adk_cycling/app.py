@@ -568,6 +568,7 @@ async def settings_post(request: Request):
         "goals": (form.get("goals", "") or "").strip(),
         "equipment": (form.get("equipment", "") or "").strip(),
         "location": location,
+        "runs": runs if (runs := form.get("runs", current_profile.get("runs", ""))) in ("warm", "cold") else "",
         "commute_days": [i for i in range(5) if form.get(f"commute_{i}") == "true"] if form.get("commute_shown") else current_profile.get("commute_days", []),
         "calendar": {"id": calendar.get("id", ""), "name": calendar.get("name", "")},
         "reminders": {

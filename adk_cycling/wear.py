@@ -14,7 +14,7 @@ import weather
 RUN = [
     (18, "Your lightest T-shirt or a vest", "Shorts", "A cap if it's sunny"),
     (12, "T-shirt", "Shorts", ""),
-    (7, "Long-sleeved top, or a T-shirt if you run warm", "Shorts or thin tights", ""),
+    (7, "Long-sleeved top", "Shorts or thin tights", ""),
     (2, "Long-sleeved top, with a thin layer you can take off", "Tights", "Light gloves"),
     (-3, "Thermal top and a light jacket", "Tights", "Gloves and a hat or headband"),
     (-99, "Thermal top, a mid layer and a windproof jacket", "Your warmest tights", "Warm gloves, a hat and a neck warmer"),
@@ -27,6 +27,7 @@ RIDE = [
     (0, "Thermal base layer and a winter jacket", "Thermal tights", "Winter gloves, overshoes and a thin hat under your helmet"),
     (-99, "Thermal base layer, a mid layer and a winter jacket", "Thermal tights", "Your warmest gloves, overshoes, a hat under your helmet and a neck warmer"),
 ]
+SHIFT = {"warm": 3, "cold": -3}  # ASSUMPTION: degrees, about half a row either way
 MAYBE_PCT = 40
 UV_CREAM = 3
 
@@ -41,9 +42,10 @@ def during(hours: list[dict], start: int, minutes: int) -> list[dict]:
     return [h for h in hours if h["hour"] * 60 < start + max(minutes, 1) and (h["hour"] + 1) * 60 > start]
 
 
-def kit(sport: str, out: list[dict]) -> Optional[dict[str, Any]]:
+def kit(sport: str, out: list[dict], runs: str = "") -> Optional[dict[str, Any]]:
     """What to put on for these hours: {feels, why, do}, or None without a forecast.
-    Dressed for the coldest part, so there's a layer to take off rather than one missing."""
+    Dressed for the coldest part, so there's a layer to take off rather than one missing.
+    runs: "warm" or "cold" moves the layers, but not the gloves: hands get cold either way."""
     known = [h for h in out if h.get("temp") is not None]
     if not known:
         return None
@@ -51,13 +53,17 @@ def kit(sport: str, out: list[dict]) -> Optional[dict[str, Any]]:
     cold = min(known, key=feel)
     feels, real, warm = round(feel(cold)), round(cold["temp"]), round(max(map(feel, known)))
     riding = sport in ("ride", "brick")
-    _, top, legs, hands = next(row for row in (RIDE if riding else RUN) if feels >= row[0])
+    row = lambda at: next(r for r in (RIDE if riding else RUN) if at >= r[0])
+    shift = SHIFT.get(runs, 0)
+    (_, top, legs, _), hands = row(feels + shift), row(min(feels, feels + shift))[3]
     faults = {weather._why(h) for h in known}
     wet, chance = "rain" in faults, max(h["pct"] for h in known)
     dark, gust = any(h.get("day") == 0 for h in known), max(h["gust"] for h in known)
 
     why = f"It should feel like {feels}°"
     why += f", though the thermometer will say {real}°." if abs(real - feels) >= 2 else "."
+    if shift:
+        why += f" You run {runs}, so your layers are picked for {feels + shift}°."
     if warm - feels >= 4:
         why += f" It gets up to {warm}° while you're out, so wear layers."
     if wet:

@@ -686,6 +686,7 @@ def get_insights(email: str) -> dict[str, Any]:
     from concurrent.futures import ThreadPoolExecutor
 
     import insights
+    import profile as profile_store
     since = (today_local() - timedelta(days=8)).isoformat()
 
     def spare(fn, fallback):
@@ -703,7 +704,6 @@ def get_insights(email: str) -> dict[str, Any]:
             return {}
 
     def hours():
-        import profile as profile_store
         import weather
         loc = profile_store.load().get("location") or {}
         return weather.by_hour(loc.get("lat"), loc.get("lon"))
@@ -715,7 +715,7 @@ def get_insights(email: str) -> dict[str, Any]:
         day, food, habits, mind = day.result(), food.result(), habits.result(), mind.result()
         day["injury_trends"] = hurt.result()
     return {"date": day["date"], "cards": insights.build(now_local(), day, load_stats(), food, habits, mind, load_activities(56),
-                                                   spare(hours, {}), begin.result())}
+                                                   spare(hours, {}), begin.result(), profile_store.load().get("runs") or "")}
 
 
 def get_season() -> dict[str, Any]:

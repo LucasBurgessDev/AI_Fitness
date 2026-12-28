@@ -150,3 +150,13 @@ def test_what_to_wear():
     assert ice["risk"] and "indoors" in ice["do"][0]
     assert on("run", feels=None)["feels"] == 7 and wear.kit("run", []) is None
     assert [h["hour"] for h in wear.during(weather_hours(), 17 * 60 + 30, 45)] == [17, 18]
+
+
+def test_running_warm_drops_a_layer_but_keeps_the_gloves():
+    out = wear.during(weather_hours(feels=6), 600, 60)
+    usual, warm, cold = (wear.kit("ride", out, r) for r in ("", "warm", "cold"))
+    top = lambda k: next(x for x in k["do"] if x.startswith("Top"))
+    hands = lambda k: next(x for x in k["do"] if x.startswith("Hands"))
+    assert "windproof" in top(wear.kit("ride", wear.during(weather_hours(feels=7), 600, 60))) and "windproof" not in top(wear.kit("ride", wear.during(weather_hours(feels=7), 600, 60), "warm"))
+    assert "winter jacket" in top(cold) and top(usual) != top(cold)
+    assert hands(warm) == hands(usual) and usual["feels"] == warm["feels"] == 6 and "You run warm" in warm["why"]
