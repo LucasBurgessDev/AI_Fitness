@@ -10,6 +10,7 @@ week is kept exactly as they left it (`set`), so nothing shuffles behind their b
   commute_days  weekdays they usually cycle to work, 0 is Monday (from Settings)
   days          {date: {"commute": bool, "event": {"kind", "label"}}}, one-off changes
   set           {monday: [app sessions]}, weeks they've rearranged
+  rehab         [sessions for an injury], see injuries.rehab. Kept apart so adding one doesn't fix the week
   avoid, gentle, run_walk   what an injury changes, see injuries.for_plan
 """
 from __future__ import annotations
@@ -160,6 +161,9 @@ def build(today: date, plan: list[dict], acts: list[dict], races: list[dict], ca
         if kept is not None:
             did = {du.sport(a["activity_type"]) for a in acts if str(a["date"])[:10] == today.isoformat() and a.get("activity_id") not in work}
             week["suggestions"] = [s for s in week["suggestions"] if not (s["date"] == today.isoformat() and ("run" if s["kind"] == "brick" else s["kind"]) in did)]
+        rehab = [dict(s) for s in life.get("rehab") or [] if start.isoformat() <= s["date"] <= days[-1].isoformat()]
+        if rehab:
+            week = {**week, "suggestions": sorted(week["suggestions"] + rehab, key=lambda s: s["date"])}
         out.append({**week, "monday": monday.isoformat(), "start": start.isoformat(), "phase": phase, "arranged": kept is not None})
     return out
 
@@ -206,7 +210,7 @@ def mins_of(s: dict) -> int:
 
 
 def is_big(s: dict) -> bool:
-    return kind_of(s) != "strength" and (mins_of(s) >= BIG_MINUTES or s.get("session_type") in du.HARD_SESSIONS or s["title"].startswith("Long "))
+    return kind_of(s) not in ("strength", "rehab") and (mins_of(s) >= BIG_MINUTES or s.get("session_type") in du.HARD_SESSIONS or s["title"].startswith("Long "))
 
 
 def upcoming(today: date, plan: list[dict], weeks: list[dict]) -> list[dict]:
@@ -295,7 +299,7 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
             if do == "remove":
                 if m:
                     lists[m].remove(s)
-                    touched.add(m)
+                    touched |= {m} if kind != "rehab" else set()
                 else:
                     s.update(title="Rest day", session_type="rest", target_duration_min=None, target_load=None, adjusted=True)
                 continue
@@ -323,7 +327,7 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
             if m is None:
                 garmin = True
                 s.update(adjusted=True, **({"target_load": None} if minutes else {}), **({"session_type": "custom"} if c.get("title") else {}))
-            elif do == "change":
+            elif do == "change" and kind != "rehab":
                 touched.add(m)
             if do == "move":
                 was = s["date"]
@@ -334,7 +338,7 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
                         new = monday_of(to).isoformat()
                         lists[home].remove(x)
                         lists[new].append(x)
-                        touched |= {home, new}
+                        touched |= {home, new} if kind != "rehab" else set()
                 if s.get("calendar_event_id"):
                     notes.append("The app will offer to move it in your calendar too.")
         elif do == "add":
@@ -352,8 +356,9 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
             if there:
                 raise ValueError(f"There's already {there['title']} on {day:%A}, id {there['id']}. Change that one, or pick another day.")
             n = 1 + sum(1 for s in old + lists[m] if s["id"].startswith(f"you-{day}-{kind}"))
-            lists[m].append({"id": f"you-{day}-{kind}-{n}", "date": day.isoformat(), "kind": kind, "title": title or (name if kind != "strength" or core else "Strength"),
-                             "minutes": minutes, "how": how, **({"where": where} if where else {}), **({"focus": "core" if core else "legs"} if kind == "strength" else {})})
+            lists[m].append({"id": c.get("id") or f"you-{day}-{kind}-{n}", "date": day.isoformat(), "kind": kind, "title": title or (name if kind != "strength" or core else "Strength"),
+                             "minutes": minutes, "how": how, **({"where": where} if where else {}), **({"focus": "core" if core else "legs"} if kind == "strength" else {}),
+                             **{k: c[k] for k in ("injury", "at") if c.get(k)}})
             touched.add(m)
         elif do == "event":
             day = _date(c.get("date"), today, today + timedelta(days=AHEAD_DAYS)).isoformat()
@@ -375,7 +380,9 @@ def propose(today: date, plan: list[dict], acts: list[dict], races: list[dict], 
             raise ValueError("action is one of: move, change, remove, add, event, commute, no_commute, reset")
 
     for m in touched:
-        kept[m] = sorted(({k: v for k, v in s.items() if k != "moved"} for s in lists[m]), key=lambda s: s["date"])
+        kept[m] = sorted(({k: v for k, v in s.items() if k != "moved"} for s in lists[m] if s["kind"] != "rehab"), key=lambda s: s["date"])
+    if life.get("rehab"):
+        life["rehab"] = sorted((s for items in lists.values() for s in items if s["kind"] == "rehab"), key=lambda s: s["date"])
     recent = (today - timedelta(days=21)).isoformat()
     for box in (days, kept):
         for k in [k for k in box if k < recent or not box[k] and box is days]:
@@ -430,6 +437,7 @@ def _diff(old: list[dict], new: list[dict], changes: list[dict], life: dict) -> 
 def concerns(today: date, sessions: list[dict], acts: list[dict], life: dict, last: date) -> list[str]:
     """What a coach would raise an eyebrow at. Said on the card, never blocking."""
     out = []
+    sessions = [s for s in sessions if kind_of(s) != "rehab"]  # a few minutes on the floor is still a rest day
     by_day: dict[str, list[dict]] = {}
     for s in sessions:
         by_day.setdefault(s["date"], []).append(s)
@@ -485,7 +493,7 @@ def with_weather(sessions: list[dict], outlook: dict, today: date, trainer: bool
         s = dict(s)
         moved = s.pop("moved", "")
         note = ""
-        if not w or s.get("status") == "completed" or kind == "strength":
+        if not w or s.get("status") == "completed" or kind in ("strength", "rehab"):
             out.append(s)
             continue
         sure = (du._d(s["date"]) - today).days < SURE_DAYS

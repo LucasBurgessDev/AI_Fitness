@@ -18,7 +18,7 @@ says when it's time to move on; the user decides.
 One injury: {id, area, side, what, started, opened, stage, stage_since, avoid: ["run", "ride"],
   readings: [{date, pain, note, run}], todos: [{id, text, every, on, done: [dates]}], physio: date seen or "",
   healed: date or "", checks: [dates it was still fine], flares: [dates it came back while being watched],
-  closings: [{date, helped, cause}]}
+  closings: [{date, helped, cause}], rehab_done: [sessions they've ticked off, with the day in "date"]}
 Only the fields up to 2026-12-25 are certain to be there: id, area, side, what, started, avoid, readings, healed.
 `avoid` is what they've been told or decided to leave out, whatever the pain score says.
 """
@@ -200,6 +200,40 @@ def carried(body_log: dict[str, dict], items: list[dict], today: date, days: int
     if leave_out:
         out[iso] = {**(out.get(iso) or {"legs": None, "ill": False, "niggles": [], "note": ""}), "avoid": leave_out}
     return out
+
+
+# ── Sessions for it ──────────────────────────────────────────────────────────
+
+def ready_for_ideas(i: dict) -> bool:
+    """Common exercises are only suggested once it's calm. Their physio's are fine any time."""
+    return pain(i) < NO_RUN_PAIN
+
+
+def choices(i: dict) -> list[dict[str, Any]]:
+    """Exercises to pick from: what's on its to-do list, then the common ones."""
+    mine = [t["text"] for t in i.get("todos") or [] if t["every"] != "once"]
+    return [{"text": t, "mine": t in mine} for t in dict.fromkeys(mine + (EXERCISES.get(i["area"], []) if ready_for_ideas(i) else []))]
+
+
+def rehab(i: dict, days: list[str], exercises: list[str], minutes: int, at: str) -> list[dict]:
+    """Rehab sessions, one a day, in the shape arrange.py keeps them."""
+    todo = list(dict.fromkeys(t for e in exercises if (t := str(e).strip()[:80])))
+    if not todo:
+        raise ValueError("Pick or add at least one exercise.")
+    if len(todo) > 10:
+        raise ValueError("Ten exercises is the most for one session.")
+    where = f"both {i['area']}s" if i.get("side") == "both" and i["area"] != "other" else low(i)
+    return [{"id": f"you-{d}-rehab-{uuid4().hex[:8]}", "date": d, "kind": "rehab", "title": f"Rehab: {where}", "minutes": minutes, "at": at,
+             "how": ". ".join(todo) + ". Stop if it hurts.", "exercises": todo, "injury": i["id"]} for d in days]
+
+
+def did_rehab(i: dict, s: dict, today: date) -> None:
+    """Tick off a session, and any of its exercises that are to-dos."""
+    iso = today.isoformat()
+    i["rehab_done"] = [*(i.get("rehab_done") or []), {**s, "planned": s["date"], "date": iso}][-60:]
+    for t in i.get("todos") or []:
+        if t["text"] in s["exercises"] and iso not in t["done"]:
+            t["done"] = (t["done"] + [iso])[-120:]
 
 
 def find(items: list[dict], area: str, side: str = "", what: str = "") -> Optional[dict]:

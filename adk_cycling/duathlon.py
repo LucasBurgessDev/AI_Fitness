@@ -35,7 +35,7 @@ def sport(activity_type: Optional[str]) -> str:
         return "run"
     if t in RIDE_TYPES:
         return "ride"
-    return {"strength_training": "strength", "multi_sport": "multisport"}.get(t, "other")
+    return {"strength_training": "strength", "multi_sport": "multisport", "rehab": "rehab"}.get(t, "other")
 
 
 def _d(s: str) -> date:
@@ -648,6 +648,9 @@ def adapt_sessions(sessions: list[dict], ready: dict) -> list[dict]:
         kind = s.get("kind") or session_sport(s)
         if s.get("status") == "completed":
             out.append(s)
+        elif kind == "rehab":  # it's for the injury, so a sore leg or a bad night doesn't stop it
+            if not ready.get("ill"):
+                out.append(s)
         elif kind == "strength":
             # A sore leg changes the routine. Being ill stops it, and a bad night does too
             # unless they put it there themselves.
@@ -851,7 +854,7 @@ DEFICIT = {
 PROTEIN_G_PER_KG = 1.8  # upper half of the usual range, to protect muscle in a deficit
 KCAL_PER_KG = 7700
 MAX_LOSS_PCT_WEEK = 0.8  # faster than this and the food target goes up
-DEFAULT_KCAL_PER_MIN = {"run": 11.0, "ride": 8.5, "strength": 5.0}  # ASSUMPTION until history exists
+DEFAULT_KCAL_PER_MIN = {"run": 11.0, "ride": 8.5, "strength": 5.0, "rehab": 3.0}  # ASSUMPTION until history exists
 
 
 def day_type(today: date, sessions: list[dict], races: list[dict]) -> str:
@@ -860,7 +863,7 @@ def day_type(today: date, sessions: list[dict], races: list[dict]) -> str:
         return "race"
     if (today + timedelta(days=1)).isoformat() in dates:
         return "eve"
-    real = [s for s in sessions if s.get("session_type") != "rest"]
+    real = [s for s in sessions if s.get("session_type") != "rest" and s.get("kind") != "rehab"]
     if not real:
         return "rest"
     # Gym time doesn't burn enough to turn an easy day into a big one, nor does the way to work.

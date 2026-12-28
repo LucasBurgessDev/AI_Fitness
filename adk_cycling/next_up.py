@@ -126,8 +126,8 @@ def next_up(now: datetime, day: dict[str, Any], log: dict[str, Any], stats: list
                 reason += "Keep this one easy. "
             if i == 0 and t >= 15 and battery and battery <= LOW_BATTERY:
                 reason = f"Your Body Battery is down to {battery:.0f}, so keep it gentle or move it to tomorrow. "
-            add((80 if t >= 17 else 70) - i, f"session-{i}", s["title"] + (f", {mins} min" if mins and " min" not in s["title"] else ""), reason + how,
-                "See session", "/training")
+            add((80 if t >= 17 else 70) - i, f"session-{i}", s["title"] + (f", {mins} min" if mins and " min" not in s["title"] else ""), reason * (s.get("kind") != "rehab") + how,
+                *(("Open exercises", f"/injuries#{s.get('injury')}") if s.get("kind") == "rehab" else ("See session", "/training")))
     ended = [span[1] for a in acts if du.sport(a["activity_type"]) != "other"
              and (a.get("duration_s") or 0) >= 1800 and (span := du._span(a))]
     if ended and timedelta(0) <= now.replace(tzinfo=None) - max(ended) <= REFUEL_FOR:
