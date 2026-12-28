@@ -39,6 +39,7 @@ DEFAULTS: dict[str, Any] = {
         "lat": 51.4571,
         "lon": -0.2158,
     },
+    "runs": "warm",  # warm, cold or empty for neither; shifts what the kit card says to wear
     "commute_days": [0, 1],  # weekdays usually cycled to work, 0 is Monday
     "calendar": {"id": "", "name": ""},  # where events go; empty is the main Google calendar
     "reminders": {

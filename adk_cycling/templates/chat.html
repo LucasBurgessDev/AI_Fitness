@@ -71,6 +71,8 @@
   .wk { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.25rem; margin-top: 0.9rem; text-align: center; font-size: 0.74rem; color: var(--text-muted); } .wk > div { padding: 0.4rem 0; border-radius: 10px; min-height: 3.5rem; } .wk .on { background: var(--surface-2); color: var(--text); font-weight: 600; }
   .wk i { display: block; width: 11px; height: 11px; border-radius: 50%; margin: 0.3rem auto 0; box-shadow: inset 0 0 0 2px var(--leg); } .wk i.done { background: var(--leg); } .wk i.missed { opacity: 0.35; }
   .cd-rows { margin-top: 0.7rem; } .cd-row { display: flex; gap: 0.65rem; padding: 0.55rem 0; border-top: 1px solid var(--border); font-size: 0.9rem; line-height: 1.4; color: inherit; text-decoration: none; } .cd-row:first-child { border-top: 0; } .cd-row > i { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-top: 0.38rem; background: var(--t, var(--leg, var(--border))); } .cd-row > div { flex: 1; min-width: 0; } .cd-row small { display: block; color: var(--text-muted); font-size: 0.81rem; } .cd-row > span { color: var(--text-muted); white-space: nowrap; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+  .cd-say { margin-top: 0.9rem; font-size: 0.9rem; line-height: 1.45; } .cd-say h4 { font-size: 0.83rem; font-weight: 600; margin-top: 0.7rem; } .cd-say p { color: var(--text-muted); margin-top: 0.1rem; }
+  .cd-say ul { list-style: none; padding: 0; margin: 0.15rem 0 0; } .cd-say li { position: relative; padding: 0.15rem 0 0.15rem 1.1rem; } .cd-say li::before { content: ''; position: absolute; left: 0.1rem; top: 0.66rem; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
   .cd-foot { margin-top: 0.7rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; } .cd-foot a { color: var(--accent); text-decoration: none; font-size: 0.86rem; font-weight: 500; padding: 0.35rem 0; white-space: nowrap; margin-left: auto; }
   .stats { display: flex; gap: 1rem; margin-top: 0.6rem; } .stats > span { flex: 1; min-width: 0; } .stats span { font-size: 0.79rem; color: var(--text-muted); } .stats b { display: block; font-size: 1.4rem; font-weight: 700; letter-spacing: -0.03em; color: var(--text); line-height: 1.2; font-variant-numeric: tabular-nums; } .stats b small { font-size: 0.8rem; font-weight: 500; letter-spacing: 0; color: var(--text-muted); } .stats em { font-style: normal; display: flex; align-items: center; gap: 0.35rem; } .stats em i { width: 8px; height: 8px; border-radius: 50%; }
   .plot { position: relative; height: 200px; margin-top: 0.9rem; }
@@ -208,6 +210,7 @@
   const link = l => l && /^\/(?!\/)/.test(l.href) ? `<a href="${esc(l.href)}">${esc(l.text)} ›</a>` : '';
   const weekHtml = c => Array.isArray(c.days) ? `<div class="wk">${c.days.map(d => `<div class="${d.today ? 'on' : ''}">${esc(d.label)}${d.items.map(i => `<i class="s-${esc(i.sport)} ${esc(i.state)}" role="img" aria-label="${esc(i.title)}, ${esc(i.state)}"></i>`).join('')}</div>`).join('')}</div>` : '';
   const rowsHtml = c => c.rows ? `<div class="cd-rows">${c.rows.map(r => { const a = r.href && /^\/(?!\/)/.test(r.href); return `<${a ? `a href="${esc(r.href)}"` : 'div'} class="cd-row${tone(r.tone)}${r.sport ? ' s-' + esc(r.sport) : ''}">${r.tone || r.sport ? '<i></i>' : ''}<div>${esc(r.title)}${r.done ? ' ✓' : ''}${r.text ? `<small>${esc(r.text)}</small>` : ''}</div>${r.value ? `<span>${esc(r.value)}</span>` : ''}</${a ? 'a' : 'div'}>`; }).join('')}</div>` : '';
+  const adviceHtml = c => c.do ? `<div class="cd-say">${c.why ? `<h4>Why</h4><p>${esc(c.why)}</p>` : ''}<h4>What to do</h4><ul>${c.do.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   function cardHtml(c) {
     const size = (c.segments || []).reduce((s, x) => s + x.size, 0), segc = x => x.zone ? 'z' + x.zone : x.stage ? 'n' + x.stage : 's-' + x.sport;
     return `<div class="cd-head"><div><h3>${esc(c.title)}</h3>${c.sub ? `<p class="dim">${esc(c.sub)}</p>` : ''}</div>${c.badge ? `<span class="pill${tone(c.badge.tone)}">${esc(c.badge.text)}</span>` : ''}</div>
@@ -217,6 +220,7 @@
       ${(c.meters || []).map(m => `<div class="meter"><div><span>${esc(m.label)}</span><b>${num(m.have)} of ${num(m.need)}${esc(m.unit)}</b></div><u><i style="width:${Math.min(100, m.have / m.need * 100)}%"></i></u></div>`).join('')}
       ${weekHtml(c)}
       ${rowsHtml(c)}
+      ${adviceHtml(c)}
       ${c.note || c.link ? `<div class="cd-foot">${c.note ? `<span class="dim">${esc(c.note)}</span>` : ''}${link(c.link)}</div>` : ''}`;
   }
   const SPANS = [[14, '2 weeks'], [30, '1 month'], [90, '3 months'], [365, 'Year']];
@@ -228,6 +232,7 @@
     box.innerHTML = `<h3>${esc(c.title)}</h3><div class="stats">${c.series.map((s, i) => `<span><em>${two ? `<i style="background:${cols[i]}"></i>${esc(s.label)}` : c.ahead ? '' : esc(s.span[0].toUpperCase() + s.span.slice(1))}</em>${s.now != null ? `<b>${num(s.now, s.dp)}<small> ${esc(s.unit)}</small></b>${change(s)}` : ''}</span>`).join('')}</div>
       <div class="plot"><canvas role="img"></canvas></div>
       ${c.days ? `<div class="span" role="group" aria-label="How far back">${SPANS.map(([n, t]) => `<button data-n="${n}" aria-pressed="${n === c.days}">${t}</button>`).join('')}</div>` : ''}
+      ${adviceHtml(c)}
       ${c.link ? `<div class="cd-foot">${link(c.link)}</div>` : ''}`;
     const cv = box.querySelector('canvas'); cv.setAttribute('aria-label', `${c.title}, ${d(c.labels[0])} to ${d(c.labels.at(-1))}`);
     const axis = (s, i) => ({display: true, position: i ? 'right' : 'left', beginAtZero: s.bars, grid: {display: !i, color: css('--border')}, border: {display: false}, ticks: {color: sep && two ? cols[i] : css('--text-muted'), maxTicksLimit: 5, callback: v => num(v, 1)}});

@@ -15,7 +15,6 @@ Card: {key, tone: good|warn|bad|info, label, title, why, do: [str], value, unit,
 """
 from __future__ import annotations
 
-import re
 from datetime import date, datetime, timedelta
 from statistics import mean, median
 from typing import Any, Optional, Sequence
@@ -23,6 +22,7 @@ from typing import Any, Optional, Sequence
 import arrange
 import duathlon as du
 import wear
+from advice import in_title as _in_title, purpose as _purpose, race_advice, readiness, session as _session, steps as _steps
 
 MOST = 7
 TONE = {"go": "good", "ease": "warn", "swap": "warn", "rest": "bad"}
@@ -98,37 +98,6 @@ def _usual(stats: list[dict], key: str, today: date, first: int = 1, last: int =
     return median(xs) if len(xs) >= 7 else None
 
 
-def _steps(text: str) -> list[str]:
-    """Written advice as separate things to do."""
-    return [x.strip().rstrip(".") for x in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9])", text or "") if x.strip()]
-
-
-def _in_title(s: dict) -> str:
-    """The session's name in the middle of a sentence, without its details."""
-    t = s["title"].split(",")[0]
-    return t[0].lower() + t[1:]
-
-
-def _purpose(s: dict) -> str:
-    """Why a session is in the plan."""
-    kind, t = s.get("sport") or s.get("kind") or du.session_sport(s), s["title"].lower()
-    if kind == "rehab":
-        return "It rebuilds what's injured, so you get back sooner and it's less likely to return."
-    if kind == "strength":
-        return "A strong middle holds your form together when you're tired." if "core" in t else "Stronger legs protect your knees and shins, and help on hills."
-    if kind == "brick":
-        return "It teaches your legs to run straight off the bike, which is what race day asks for."
-    if "run-walk" in t:
-        return "Short runs with walks between get your legs used to running again without setting you back."
-    if "pick-ups" in t:
-        return "A few quick bursts wake your legs up without tiring them."
-    if t.startswith("long"):
-        return "Your longest session of the week builds the endurance your races need."
-    if s.get("hard") or s.get("work") or s.get("session_type") in du.HARD_SESSIONS:
-        return "Hard efforts raise the pace you can hold. One or two a week is enough."
-    return "Easy running builds endurance and tougher legs without wearing you out." if kind == "run" else "Easy riding builds endurance while your legs get a rest from running."
-
-
 def _going_out(now: datetime, days: list[dict], starts: dict[str, str]) -> Optional[tuple[date, int, dict, bool]]:
     """The next session outside, today or tomorrow: (day, start in minutes, session, whether
     the time is from their calendar). Training comes before the ride to work."""
@@ -154,9 +123,10 @@ def _going_out(now: datetime, days: list[dict], starts: dict[str, str]) -> Optio
 
 
 def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict], habits: list[dict], grateful: list[dict],
-          acts: Sequence[dict] = (), hours: Optional[dict[str, list[dict]]] = None, starts: Optional[dict[str, str]] = None) -> list[dict]:
+          acts: Sequence[dict] = (), hours: Optional[dict[str, list[dict]]] = None, starts: Optional[dict[str, str]] = None, runs: str = "") -> list[dict]:
     """`stats` is newest first, `food` is finished days only, `habits` is from patterns.py.
-    hours: the forecast from weather.by_hour. starts: from calendar_sync.starts."""
+    hours: the forecast from weather.by_hour. starts: from calendar_sync.starts.
+    runs: "warm" or "cold" if they've said so, for what to wear."""
     today, iso = now.date(), now.date().isoformat()
     turn = today.toordinal()
     round_ = turn // 3  # goes up each time a one-in-three card comes round, to pick what it says
@@ -178,14 +148,7 @@ def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict
     slept = latest.get("sleep_total_hr")
     if ready["verdict"] != "unknown":
         usual = _usual(stats, "sleep_total_hr", today)
-        because, advice = ready.get("because") or "", ready["advice"]
-        do = _steps(advice.removeprefix(because).strip())
-        if ready["verdict"] == "ease" and not day["sessions"] and not day["extras"] and not day["done"]:
-            do = ["There's nothing planned, so make it a proper rest day", "A walk or a stretch is plenty"]
-        elif "run" in ready.get("avoid", ()) and "ride" in ready.get("avoid", ()) and not ready.get("ill"):
-            do = ["Do your rehab or core work, if it doesn't hurt", "Give your injury a score, so the plan knows when to bring things back"]
-        why = because or ("Your body is busy fighting it off, and training on top slows that down." if ready.get("ill") else
-                          {"rest": "Training through this makes it last longer.", "swap": "Running on what's sore would set it back.", "ease": "You're not fully recovered."}.get(ready["verdict"], "Nothing from last night says to hold back."))
+        why, do = readiness(day)
         odd = bool(slept and usual and abs(slept - usual) >= 0.75)
         if odd:
             why += f" Your usual night is {du.hm(usual)}."
@@ -200,10 +163,10 @@ def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict
         s = todo[0]
         mins, note = s.get("target_duration_min") or s.get("minutes"), s.get("note") or ""
         changed = note.startswith("Instead of")
-        do = _steps(s.get("how") or s.get("description") or "") or ["Follow it as it's written on the Training page"]
+        why, do = _session(s)
         if len(todo) > 1:
             do = [*do[:4], f"Then: {_in_title(todo[1])}"]
-        add(95, "training", "warn" if changed else "info", "Today's plan has changed" if changed else "Today's training", s["title"], note or _purpose(s), do, "/training", "See your week",
+        add(95, "training", "warn" if changed else "info", "Today's plan has changed" if changed else "Today's training", s["title"], why, do, "/training", "See your week",
             str(mins or ""), "min" if mins else "")
     elif done:
         add(80, "training", "good", "Today's training", f"{done[0]}: done", "The next few hours are when your body repairs and gets fitter.",
@@ -220,7 +183,7 @@ def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict
         commute, tonight = s["state"] == "commute", on > today
         there = (hours or {}).get(on.isoformat(), [])
         out = wear.during(there, at, s.get("minutes") or 45) + (wear.during(there, 17 * 60 + 30, 45) if commute else [])
-        kit = wear.kit(s["sport"], out)
+        kit = wear.kit(s["sport"], out, runs)
         if kit:
             kit_for = on
             name = "ride to work" if commute else _in_title(s)
@@ -331,13 +294,9 @@ def build(now: datetime, day: dict[str, Any], stats: list[dict], food: list[dict
     race = day.get("next_race")
     if race:
         rating = race.get("rating") or {}
-        part = next((p for p in rating.get("parts", []) if p["name"] == rating.get("weakest")), None)
         soon = race["days"] <= 14
         add(90 if soon else 56, "race", RAG.get(rating.get("rag"), "info"), "Next race", race["name"],
-            f"{part['name']} is what needs the most work. {part['text']}" if part else "Everything is on course.",
-            ["Don't try to get fitter now: arrive fresh", "Read through your race plan", "Practise your race breakfast"] if soon else
-            {"Consistency": ["Put this week's sessions in your calendar", "Do a short one rather than none"], "Health": ["Put sleep first this week", "Keep easy days easy"],
-             "Running": ["Do this week's long run, however slowly", "Build it a little at a time"], "Riding": ["Do this week's long ride", "Eat every half hour on it"]}.get(part["name"] if part else "", ["Keep to the plan", "Do this week's long session"]), "/season", "See your races", str(race["days"]), "day to go" if race["days"] == 1 else "days to go", every=1 if soon else 3, slot=0 if soon else 1)
+            *race_advice(race, ready.get("avoid") or ()), "/season", "See your races", str(race["days"]), "day to go" if race["days"] == 1 else "days to go", every=1 if soon else 3, slot=0 if soon else 1)
     lows = sorted((b for b in day["basics"] if b.get("pct") is not None and b["pct"] < 85 and b["label"] != "Strength"), key=lambda b: b["pct"])[:3]
     if lows:
         low = lows[round_ % len(lows)]

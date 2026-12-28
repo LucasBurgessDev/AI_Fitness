@@ -16,7 +16,7 @@ import coach_actions
 import coach_cards
 
 LOGGER = logging.getLogger(__name__)
-SEEN = "The user can see this card with your reply. Don't list its numbers again; say what they mean and what to do."
+SEEN = "The user can see this card with your reply. It already gives the numbers, why they matter and general steps, so don't repeat those. Add what's particular to their question, in a sentence or two."
 OFFERED = "The user sees this with a button. Nothing has changed yet, so don't say it's done. Mention the button in one short sentence."
 
 

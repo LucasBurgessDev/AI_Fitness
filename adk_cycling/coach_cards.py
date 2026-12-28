@@ -6,7 +6,9 @@ disagree with the page it links to.
 One card shape covers everything, so there's one renderer in chat.html:
   {type: "card", title, sub, badge: {text, tone}, big: {value, unit, sub, tone}, facts: [{label, value, note, tone}],
    segments: [{label, value, sport}], meters: [{label, have, need, unit}], days: [{label, today, items}],
-   rows: [{title, text, value, tone, sport}], note, link: {href, text}}
+   rows: [{title, text, value, tone, sport}], why, do: [str], note, link: {href, text}}
+Every card and chart says what, why and how: the title and numbers, `why` they matter, and
+`do`, a few short steps.
 tone is green, amber, red or grey. Charts are {type: "chart"}, see chart().
 """
 from __future__ import annotations
@@ -16,7 +18,9 @@ from statistics import mean, median
 from typing import Any, Callable, Optional
 from uuid import uuid4
 
+import advice
 import duathlon as du
+import insights
 import season_data as sd
 
 VERDICT_TONE = {"go": "green", "ease": "amber", "swap": "amber", "rest": "red"}
@@ -143,7 +147,64 @@ def chart(metrics: list[str], days: int = 30) -> dict:
         raise ValueError("There's nothing recorded for that in this period.")
     return _new("chart", title=" and ".join(s["label"] if i == 0 else s["label"][0].lower() + s["label"][1:] if not s["label"].isupper() and s["key"] not in ("hrv", "body_battery") else s["label"]
                                             for i, s in enumerate(series)),
-                metrics=keys, days=days, weekly=weekly, labels=[p.isoformat() for p in points], series=series)
+                **dict(zip(("why", "do"), _reading(series))), metrics=keys, days=days, weekly=weekly, labels=[p.isoformat() for p in points], series=series)
+
+
+# (which way is better, why it matters, what to do if it's off, what to do if it's fine)
+READING: dict[str, tuple[int, str, list[str], list[str]]] = {
+    "sleep": (1, "Sleep is when training turns into fitness.", ["Go to bed half an hour earlier tonight", "Leave your phone outside the bedroom"], ["Keep the same bedtime this week"]),
+    "sleep_score": (1, "It shows how restful your nights are, not just how long.", ["Keep the same bedtime all week", "Have your last coffee before lunch"], ["Keep your evenings as they are"]),
+    "weight": (0, "The trend matters, not any one day. Water alone moves it by a kilo or two.", [], ["Weigh in once a week, before breakfast", "Keep protein at every meal"]),
+    "resting_heart_rate": (-1, "A rise can mean tiredness, stress or a cold coming on. A slow fall usually means you're getting fitter.", ["Keep easy days properly easy", "Get to bed early for the next two nights"], ["Carry on as you are"]),
+    "hrv": (1, "It shows how well you're recovering. Compare it with your own usual, not anyone else's.", ["Keep easy days properly easy", "Get to bed early for the next two nights"], ["Carry on as you are"]),
+    "body_battery": (1, "It's how much you've recharged overnight.", ["Put sleep first for the next few nights", "Keep hard sessions for the mornings it's high"], ["Do your hard sessions on the mornings it's high"]),
+    "stress": (-1, "Stress uses up the same recovery as training.", ["Take ten minutes a day to switch off", "Go easier on days it's high"], ["Keep doing what helps you switch off"]),
+    "steps": (1, "Everyday walking burns energy without tiring your legs for training.", ["Add a 20-minute walk to your day", "Take calls on your feet"], ["Keep it up"]),
+    "calories_burned": (0, "It sets how much you can eat, so big days need more food.", [], ["Eat more on your big training days", "Trim on rest days, not training days"]),
+    "calories_eaten": (0, "Too much slows your weight loss. Too little slows your training.", [], ["Log every day, even roughly", "Keep any cutting back for rest days"]),
+    "protein": (1, "It protects your muscle while you lose weight.", ["Add a pot of skyr or two eggs to breakfast", "Have a palm-sized portion at lunch and dinner"], ["Spread it over your meals"]),
+    "run_km": (1, "Regular running toughens your legs. Big jumps are what injure them.", ["If nothing hurts, build back up a little each week", "Keep most of it easy"], ["Add no more than about 10% a week", "Keep most of it easy"]),
+    "ride_km": (1, "Riding builds endurance while your legs get a rest from running.", ["Fit in one more easy ride this week", "Ride indoors if the weather's poor"], ["Make your long ride a little longer"]),
+    "training_hours": (1, "Turning up week after week is what makes you fitter.", ["Do a short session rather than none", "Put this week's sessions in your calendar"], ["Build up a little at a time", "Take the easier weeks as they come"]),
+    "mood": (1, "How you feel affects how you sleep, eat and train.", ["Get outside in daylight today", "Tell someone you trust if it stays low"], ["Notice what's been helping, and keep it in"]),
+}
+ENOUGH = {"sleep": 7, "steps": 8000, "mood": 3}  # below this it needs work, whichever way it's going
+
+
+def _reading(series: list[dict]) -> tuple[str, list[str]]:
+    """Why these measures matter, and what to do given which way they're going."""
+    why, off, fine = [], [], []
+    for s in series:
+        better, reason, fix, keep = READING[s["key"]]
+        why.append(reason)
+        now, before = s["now"], s["before"]
+        if s["key"] == "weight":
+            w = sd.get_today().get("weight") or {}
+            fine += insights.WEIGHT_DO.get(w.get("status"), keep)
+        elif now is not None and (now < ENOUGH.get(s["key"], 0) or before and better * (now - before) / before < -0.05):
+            off += fix
+        else:
+            fine += keep
+    return " ".join(why), list(dict.fromkeys(off + fine))[:4]
+
+
+def _avoid() -> list[str]:
+    """What an injury rules out today."""
+    return sd.get_today()["readiness"].get("avoid") or []
+
+
+def _said(x: tuple[str, list[str]]) -> dict:
+    return {"why": x[0], "do": x[1]}
+
+
+def _after(kind: str, zones: list[float], today: bool) -> tuple[str, list[str]]:
+    """What a finished session did for them, and what comes next."""
+    hard = sum(zones) > 120 and sum(zones[3:]) / sum(zones) >= 0.25
+    why = "Stronger legs protect your knees and shins, and help on hills." if kind == "strength" else \
+          "That was a hard one. Hard efforts raise the pace you can hold, once you've recovered from them." if hard else \
+          "Easy miles are where most of your endurance comes from." if sum(zones) > 120 else "Every session you finish adds to your endurance."
+    eat = ["Eat something with protein and carbs", "Have a good drink of water"] if today else []
+    return why, eat + (["Keep the next day easy"] if hard else ["Leave a day before your next strength session"] if kind == "strength" else ["Carry on with the plan"])
 
 
 # ── Cards ────────────────────────────────────────────────────────────────────
@@ -162,10 +223,11 @@ def _sessions(d: dict) -> list[dict]:
 def today_card(_: str) -> dict:
     d = sd.get_today()
     ready = d["readiness"]
+    why, do = advice.readiness(d) if ready["verdict"] != "unknown" else ("Nothing has come through from your watch yet, so go by how you feel.", ["Sync your watch", "Do your morning check-in"])
     tones = {"ok": "", "warn": "amber", "bad": "red"}
     facts = [{"label": f["label"], "value": f["value"], "note": f["note"], "tone": tones[f["level"]]}
              for f in du.body_facts(sd.load_stats(), du._d(d["date"]))]
-    return _new("card", title=ready["headline"], sub=ready["advice"], badge={"text": "Today", "tone": VERDICT_TONE.get(ready["verdict"], "grey")},
+    return _new("card", title=ready["headline"], why=why, do=do, badge={"text": "Today", "tone": VERDICT_TONE.get(ready["verdict"], "grey")},
                 facts=facts, rows=_sessions(d) or [{"title": "Nothing planned", "text": "Rest counts as training."}],
                 link={"href": "/training", "text": "This week"})
 
@@ -183,7 +245,16 @@ def week_card(_: str) -> dict:
                 rows.append({"title": i["title"], "text": _day(x["date"], "%A") + (f". {i['weather']}" if i["weather"] else ""), "sport": i["sport"], "value": f"{i['minutes']} min" if i.get("minutes") else ""})
     left = sum(1 for x in days for i in x["items"] if i["state"] in ("planned", "suggested"))
     done = sum(1 for x in days for i in x["items"] if i["state"] == "done")
-    return _new("card", title="Your week", sub=f"{done} done, {left} to go", days=days, rows=rows, link={"href": "/training", "text": "Open the week"})
+    planned = [(x["date"], i) for x in d["week"]["days"] for i in x["items"] if i["state"] in ("planned", "suggested") and x["date"] >= d["date"]]
+    if planned:
+        on, first = planned[0]
+        why = advice.purpose(first)
+        do = [f"Next up: {advice.in_title(first)}, {'today' if on == d['date'] else _day(on, '%A')}", "Move one now if a day won't work"]
+    elif done:
+        why, do = "You've done everything planned. Resting now is what makes it count.", ["Rest, or go for a walk", "Have a look at next week"]
+    else:
+        why, do = "There's nothing planned for the rest of this week.", ["Tell me which days you're free, and I'll plan around them"]
+    return _new("card", title="Your week", sub=f"{done} done, {left} to go", days=days, rows=rows, why=why, do=do, link={"href": "/training", "text": "Open the week"})
 
 
 def race_card(name: str) -> dict:
@@ -198,7 +269,7 @@ def race_card(name: str) -> dict:
     return _new("card", title=r["name"], sub=f"{_day(r['date'], '%a %-d %B')} · " + ", ".join(f"{r[k + '_km']:g} km {'bike' if k == 'bike' else 'run'}" for k in r["legs"]),
                 badge={"text": x["label"], "tone": x["rag"]}, big={"value": str(r["days"]), "unit": "day" if r["days"] == 1 else "days"},
                 segments=[{"label": legs[k][0], "value": _clock(e[f"{k}_s"]), "size": e[f"{k}_s"], "sport": legs[k][1]} for k in r["legs"]] if e else None,
-                note=f"Estimate today: {_clock(e['low_s'])} to {_clock(e['high_s'])}" if e else None,
+                **_said(advice.race_advice(r, _avoid())), note=f"Estimate today: {_clock(e['low_s'])} to {_clock(e['high_s'])}" if e else None,
                 rows=[{"title": p["name"], "text": p["text"], "tone": p["rag"]} for p in x["parts"]],
                 link={"href": f"/race?id={r['id']}", "text": "Race plan"})
 
@@ -209,7 +280,8 @@ def races_card(_: str) -> dict:
         raise ValueError("There are no races coming up.")
     return _new("card", title="Your races", rows=[
         {"title": r["name"], "text": f"{_day(r['date'], '%-d %B')}, {r['rating']['label'].lower()}" + (f". Weakest: {r['rating']['weakest'].lower()}" if r["rating"]["weakest"] else ""),
-         "value": f"{r['days']} days", "tone": r["rating"]["rag"], "href": f"/race?id={r['id']}"} for r in races], link={"href": "/season", "text": "Races"})
+         "value": f"{r['days']} days", "tone": r["rating"]["rag"], "href": f"/race?id={r['id']}"} for r in races],
+                why=f"{(near := min(races, key=lambda r: r['days']))['name']} comes first. {advice.race_advice(near)[0]}", do=advice.race_advice(near, _avoid())[1], link={"href": "/season", "text": "Races"})
 
 
 def build_up_card(_: str) -> dict:
@@ -219,6 +291,8 @@ def build_up_card(_: str) -> dict:
     series = [{"key": k, "label": name, "unit": "km", "dp": dp, "bars": True, "data": [w[k] or 0 for w in rows]}
               for k, name, dp in (("run", "Long run", 1), ("ride", "Long ride", 0)) if any(w[k] for w in rows)]
     return _new("chart", title="Your longest run and ride each week", weekly=True, ahead=True, labels=[w["week"] for w in rows], series=series,
+                why="Your longest session sets how far you can comfortably race. Building it slowly keeps you uninjured.",
+                do=["Get back to pain-free before building up again", "Build back from where you are, not where you were"] if "run" in _avoid() else ["Do this week's long one, however slowly", "Don't skip ahead, even if it feels easy", "Take the lighter weeks as they come"],
                 races=[i for i, w in enumerate(rows) if w["races"]], link={"href": "/season", "text": "Every week"})
 
 
@@ -230,8 +304,13 @@ def food_card(_: str) -> dict:
     rows = sd._query(f"SELECT calories_eaten, protein_g, from_garmin FROM {sd.food_days()} WHERE date = '{d['date']}'")
     eaten = rows[0] if rows else {}
     kcal, protein = eaten.get("calories_eaten") or 0, eaten.get("protein_g") or 0
-    left = f["kcal"] - kcal
-    return _new("card", title=f["label"], sub=f["why"], big={"value": f"{abs(left):,.0f}", "unit": "kcal left" if left >= 0 else "kcal over"},
+    left, short = f["kcal"] - kcal, f["protein_g"] - protein
+    do = ["Carry on as normal tomorrow: don't skip meals to make up for it"] if left < 0 else [f"You have {left:,.0f} kcal left to eat today"] if left else []
+    if eaten.get("from_garmin"):
+        do.append(f"Aim for {f['protein_g']} g of protein over the day")
+    else:
+        do.append(f"Get {short:.0f} g more protein: a chicken breast is about 30 g, a pot of skyr about 15 g" if short > 5 else "Protein is sorted for today")
+    return _new("card", title=f["label"], why=f["why"], do=do, big={"value": f"{abs(left):,.0f}", "unit": "kcal left" if left >= 0 else "kcal over"},
                 meters=[{"label": "Calories", "have": round(kcal), "need": f["kcal"], "unit": ""}, {"label": "Protein", "have": round(protein), "need": f["protein_g"], "unit": " g"}],
                 note="Calories so far are from MyFitnessPal, which doesn't pass on protein. Meals logged here have both." if eaten.get("from_garmin") else None,
                 link={"href": "/calories", "text": "Food"})
@@ -262,7 +341,7 @@ def session_card(which: str) -> dict:
         facts.append({"label": "Climbing", "value": f"{a['elevation_gain_m']:.0f} m"})
     zones = [a.get(f"hr_zone_{i}_secs") or 0 for i in range(1, 6)]
     names = ("Very easy", "Easy", "Steady", "Hard", "Flat out")
-    return _new("card", title=a["title"] or kind.title(), sub=_day(str(a["date"])[:10], "%A %-d %B"), sport=kind,
+    return _new("card", title=a["title"] or kind.title(), sub=_day(str(a["date"])[:10], "%A %-d %B"), sport=kind, **_said(_after(kind, zones, str(a["date"])[:10] == sd.today_local().isoformat())),
                 big={"value": f"{km:.1f}", "unit": "km"} if km >= 0.5 else None, facts=facts,
                 segments=[{"label": n, "value": _hm(z), "size": z, "zone": i} for i, (n, z) in enumerate(zip(names, zones), 1) if z >= 30] if sum(zones) > 120 else None,
                 link={"href": {"run": "/running", "ride": "/cycling", "strength": "/strength"}.get(kind, "/training"), "text": "All " + {"run": "runs", "ride": "rides", "strength": "strength"}.get(kind, "training")})
@@ -288,6 +367,8 @@ def night_card(_: str) -> dict:
                 segments=[{"label": name, "value": du.hm(n[k]), "size": n[k], "stage": i} for name, k, i in stages if n.get(k)],
                 facts=[f for f in (fact("Deep", "sleep_deep_hr"), fact("Dreaming", "sleep_rem_hr"),
                                    {"label": "Score", "value": f"{n['sleep_score']:.0f}"} if n.get("sleep_score") and not n.get("is_estimated_biometrics") else None) if f],
+                **_said(("Sleep is when training turns into fitness, and you got enough for it to work.", ["Go by today's plan", "Keep the same bedtime tonight"]) if slept >= 7
+                        else ("Sleep is when training turns into fitness, so a short night means less to work with.", ["Keep today easy" if last else "Keep the next session easy if you're still tired", "Go to bed half an hour earlier tonight", "Leave your phone outside the bedroom"])),
                 link={"href": "/health", "text": "Body"})
 
 
@@ -295,7 +376,7 @@ def review_card(_: str) -> dict:
     r = sd.get_review()
     return _new("card", title="Your week in review", sub=f"{_day(r['week'], '%-d %b')} to {_day(r['end'], '%-d %b')}",
                 rows=[{"title": x, "tone": "green"} for x in r["good"][:4]] + [{"title": x, "tone": "amber"} for x in r["slipped"][:3]],
-                note=f"Next week: {r['change']['title']}", link={"href": "/review", "text": "Full review"})
+                why=r["change"]["why"], do=[f"Next week: {r['change']['title'][0].lower()}{r['change']['title'][1:]}"], link={"href": "/review", "text": "Full review"})
 
 
 def patterns_card(_: str) -> dict:
@@ -304,7 +385,14 @@ def patterns_card(_: str) -> dict:
     for h in p["habits"]:
         text = ". ".join(x["text"][0].upper() + x["text"][1:] for x in h["links"]) if h["links"] else "No clear difference" if h["state"] == "none" else f"Needs about {h['need']} more evening check-ins"
         rows.append({"title": h["label"], "text": text, "tone": ("green" if h["links"][0]["good"] else "amber") if h["links"] else "grey"})
-    return _new("card", title="What goes with a good night", rows=rows, note="Links, not proof of cause.", link={"href": "/mind", "text": "Mind"})
+    linked = [h for h in p["habits"] if h["links"]]
+    if linked:
+        h = next((h for h in linked if not h["links"][0]["good"]), linked[0])  # one that costs them sleep is the one to act on
+        best = ("These go together in your data, which isn't proof that one causes the other. Changing one thing at a time tells you more.",
+                insights.PATTERN_DO.get(h.get("key"), (["Change one thing for a week and compare"], ["Keep it up"]))[bool(h["links"][0]["good"])])
+    else:
+        best = "Nothing stands out yet. More evenings logged will show what helps.", ["Do your evening check-in each day", "Look again in a couple of weeks"]
+    return _new("card", title="What goes with a good night", rows=rows, **_said(best), link={"href": "/mind", "text": "Mind"})
 
 
 def weather_card(_: str) -> dict:
@@ -316,7 +404,12 @@ def weather_card(_: str) -> dict:
     tones = {"good": "green", "window": "amber", "grim": "red"}
     rows = [{"title": f"{w['icon']} {_day(d, '%A')}", "tone": tones[w["state"]],
              "text": w["text"], "value": f"{w['low']:.0f} to {w['high']:.0f}°" if w["low"] is not None else ""} for d, w in list(outlook.items())[:5]]
-    return _new("card", title="Riding weather", sub=(profile_store.load().get("location") or {}).get("place_name", ""), rows=rows,
+    days = lambda *states: [_day(d, "%A") for d, w in list(outlook.items())[:5] if w["state"] in states]
+    names = lambda xs: " and ".join([", ".join(xs[:-1]), xs[-1]] if xs[1:] else xs)
+    good, window, grim = days("good"), days("window"), days("grim")
+    do = [f"Best for riding outside: {names(good)}" if good else "", f"Pick your time: {names(window)}" if window else "", f"Stay indoors: {names(grim)}" if grim else ""]
+    why = ("Dry, calm hours make for a safer ride, and one you'll want to repeat." if good else "There's no clear day, so timing matters." if window else "It's not much fun, and less safe, on a bike in this.")
+    return _new("card", title="Riding weather", why=why, do=[x for x in do if x], sub=(profile_store.load().get("location") or {}).get("place_name", ""), rows=rows,
                 note="Work days only count before and after work.")
 
 
@@ -325,8 +418,11 @@ def injuries_card(_: str) -> dict:
     rows = [{"title": i["name"], "text": " ".join(x for x in (f"{i['stage_label']}, day {i['days'] + 1}.", f"{i['trend'].capitalize()}." if i["trend"] else "", i["effect"]) if x), "value": f"{i['pain']}/10",
              "tone": "red" if i["pain"] >= 6 else "amber" if i["pain"] >= 4 or i["avoid"] else "green"} for i in d["active"]]
     rows += [{"title": t["title"], "text": t["text"], "tone": "amber"} for t in d["trends"][:2]]
+    todo = [a["title"] for i in d["active"] for a in i["actions"]][:4]
+    said = ("Scoring it each day lets your plan ease off, or bring things back, at the right time.", todo or ["Keep scoring it each day", "Stop if a session makes it hurt more"]) if d["active"] else \
+           ("Nothing is holding your training back.", ["Say so at the first twinge: two easy days early can save weeks"])
     return _new("card", title="Injuries", rows=rows or [{"title": "Nothing being tracked", "text": "Tell me if something hurts and your plan will work around it."}],
-                link={"href": "/injuries", "text": "History"})
+                **_said(said), link={"href": "/injuries", "text": "History"})
 
 
 CARDS: dict[str, Callable[[str], dict]] = {
