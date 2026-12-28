@@ -339,6 +339,17 @@ def _read(email: str, known: dict[str, dict], first: date, last: date) -> tuple[
     return events, [e for i, e in known.items() if i not in seen], busy, loose
 
 
+def starts(email: str) -> dict[str, str]:
+    """{session id: "HH:MM"} for today's and tomorrow's sessions that are in their calendar."""
+    import season_data
+    today = season_data.today_local()
+    end = today + timedelta(days=1)
+    known = {i: e for i, e in _known(email)["events"].items() if e["date"] >= today.isoformat()}
+    if not known:
+        return {}
+    return {e["session"]: e["start"] for e in _read(email, known, today, end)[0] if e["session"]}
+
+
 def _plan_rows(day: dict) -> tuple[list[dict], set[str]]:
     """Both weeks' sessions as the Training page shows them, and sports done today."""
     todo, done = [], set()

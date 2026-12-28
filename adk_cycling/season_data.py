@@ -694,13 +694,28 @@ def get_insights(email: str) -> dict[str, Any]:
         except Exception as exc:
             LOGGER.warning("Catch-up card skipped: %s", exc)
             return fallback
-    with ThreadPoolExecutor(5) as pool:
+    def starts():
+        import calendar_store
+        import calendar_sync
+        try:
+            return calendar_sync.starts(email)
+        except calendar_store.NotConnected:
+            return {}
+
+    def hours():
+        import profile as profile_store
+        import weather
+        loc = profile_store.load().get("location") or {}
+        return weather.by_hour(loc.get("lat"), loc.get("lon"))
+    with ThreadPoolExecutor(6) as pool:
+        begin = pool.submit(spare, starts, {})
         hurt = pool.submit(spare, lambda: get_injuries()["trends"], [])
         day, food = pool.submit(get_today), pool.submit(spare, lambda: _query(f"SELECT date, calories_eaten, protein_g FROM {food_days()} WHERE date >= '{since}' AND logged"), [])
         habits, mind = pool.submit(spare, lambda: get_patterns()["habits"], []), pool.submit(spare, lambda: get_mind()["grateful"], [])
         day, food, habits, mind = day.result(), food.result(), habits.result(), mind.result()
         day["injury_trends"] = hurt.result()
-    return {"date": day["date"], "cards": insights.build(now_local(), day, load_stats(), food, habits, mind, load_activities(56))}
+    return {"date": day["date"], "cards": insights.build(now_local(), day, load_stats(), food, habits, mind, load_activities(56),
+                                                   spare(hours, {}), begin.result())}
 
 
 def get_season() -> dict[str, Any]:

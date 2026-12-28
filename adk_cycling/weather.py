@@ -194,6 +194,12 @@ def judge(hours: list[dict], working: bool) -> Optional[dict]:
     return {**out, "state": "grim", "text": text}
 
 
+def by_hour(lat: Optional[float], lon: Optional[float]) -> dict[str, list[dict]]:
+    """{date: hours} as outlook() last read them, so call that first."""
+    kept = _outlooks.get((round(lat, 3), round(lon, 3))) if lat is not None and lon is not None else None
+    return kept[1] if kept else {}
+
+
 def outlook(lat: Optional[float], lon: Optional[float], off_work: Any, now: Any) -> dict[str, dict]:
     """{date: judge()} for the next seven days, or {} when there's no forecast. Hours that
     have gone don't count. off_work(date) says whether a day has no work in it."""
@@ -206,12 +212,14 @@ def outlook(lat: Optional[float], lon: Optional[float], off_work: Any, now: Any)
         try:
             with httpx.Client(timeout=4) as client:  # pages wait for this
                 resp = client.get(_FORECAST_URL, params={"latitude": lat, "longitude": lon, "forecast_days": 7, "timezone": "Europe/London",
-                                                         "hourly": "temperature_2m,precipitation,precipitation_probability,wind_gusts_10m,weather_code"})
+                                                         "hourly": "temperature_2m,precipitation,precipitation_probability,wind_gusts_10m,weather_code,apparent_temperature,is_day,uv_index"})
                 resp.raise_for_status()
                 h = resp.json()["hourly"]
             days: dict[str, list[dict]] = {}
-            for t, temp, mm, pct, gust, code in zip(h["time"], h["temperature_2m"], h["precipitation"], h["precipitation_probability"], h["wind_gusts_10m"], h["weather_code"]):
-                days.setdefault(t[:10], []).append({"hour": int(t[11:13]), "temp": temp, "mm": mm or 0, "pct": pct or 0, "gust": gust or 0, "code": code or 0})
+            blank = [None] * len(h["time"])
+            for t, temp, mm, pct, gust, code, feels, lit, uv in zip(h["time"], h["temperature_2m"], h["precipitation"], h["precipitation_probability"], h["wind_gusts_10m"], h["weather_code"],
+                                                                    h.get("apparent_temperature") or blank, h.get("is_day") or blank, h.get("uv_index") or blank):
+                days.setdefault(t[:10], []).append({"hour": int(t[11:13]), "temp": temp, "mm": mm or 0, "pct": pct or 0, "gust": gust or 0, "code": code or 0, "feels": feels, "day": lit, "uv": uv})
             kept = (time.monotonic() + _OUTLOOK_TTL_S, days)
         except Exception as exc:
             LOGGER.warning("Riding forecast unavailable: %s", exc)

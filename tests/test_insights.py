@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "adk_cycling"))
 import insights  # noqa: E402
+import wear  # noqa: E402
 
 NOW = datetime(2026, 12, 24, 7, 55)
 
@@ -37,7 +38,7 @@ def by(cards):
 def test_last_night_leads_with_its_own_usual():
     c = build(s=stats(sleep_total_hr=5.0))[0]
     assert c["key"] == "ready" and c["tone"] == "warn" and c["usual"] == 7.0 and len(c["spark"]) == 14 and c["spark"][-1] == 5.0
-    assert "usual night" in c["text"]
+    assert "usual night" in c["why"]
 
 
 def test_a_new_phone_with_no_data_gets_no_blank_cards():
@@ -48,7 +49,7 @@ def test_a_new_phone_with_no_data_gets_no_blank_cards():
 def test_a_changed_session_says_so():
     s = {"title": "Easy ride", "minutes": 40, "how": "Light.", "note": "Instead of: Hard ride. Move that to a day you feel fresher."}
     c = by(build(day(extras=[s])))["training"]
-    assert "changed" in c["label"] and c["text"].startswith("Instead of: Hard ride") and c["value"] == "40"
+    assert "changed" in c["label"] and c["why"].startswith("Instead of: Hard ride") and c["do"] == ["Light"] and c["value"] == "40"
 
 
 def test_a_rising_resting_heart_rate_is_raised():
@@ -63,7 +64,7 @@ def test_protein_is_compared_with_the_goal():
     fuel = {"protein_g": 162, "kcal": 2100, "label": "Easy day", "why": "Light."}
     ate = {"date": "2026-12-23", "calories_eaten": 1900, "protein_g": 100}
     c = by(build(day(fuel=fuel), food=[ate]))["ate"]
-    assert c["tone"] == "warn" and "62 g more" in c["text"]
+    assert c["tone"] == "warn" and "62 g more" in c["do"][0]
     assert "ate" not in by(build(day(fuel=fuel), food=[{**ate, "date": "2026-12-22"}]))
 
 
@@ -97,3 +98,55 @@ def test_what_cannot_wait_is_there_every_day():
     for i in range(6):
         now = NOW + timedelta(days=i)
         assert {"ready", "race"} <= set(by(build(day(next_race=race), shift(stats(sleep_total_hr=5.0), i), now=now)))
+
+
+def test_every_card_says_what_why_and_how():
+    decks = [full_day(i, v) for i in range(40) for v in ("go", "ease", "swap", "rest")] + [build(day(), shift(stats(rhr=60), i), now=NOW + timedelta(days=i)) for i in range(4)]
+    for c in (c for d in decks for c in d):
+        assert c["title"] and c["why"] and 1 <= len(c["do"]) <= 5 and all(x and not x.endswith(".") for x in c["do"]), c
+
+
+# ── What to wear ──
+
+def weather_hours(**over):
+    base = {"temp": 7, "feels": 3, "mm": 0, "pct": 10, "gust": 20, "code": 3, "day": 1, "uv": 0}
+    return [{"hour": h, **base, "day": int(8 <= h < 16), **over} for h in range(24)]
+
+
+def with_run(on, now, starts=None, hours=None, **item):
+    d = day()
+    s = {"id": "app-1", "state": "suggested", "sport": "run", "title": "Easy run", "minutes": 30, "how": "Slow.", **item}
+    next(x for x in d["week"]["days"] if x["date"] == on)["items"].append(s)
+    return next((c for c in build_at(d, now, starts, hours) if c["key"].startswith("kit-")), None)
+
+
+def build_at(d, now, starts, hours):
+    return insights.build(now, d, stats(), [], [], [], (), {f"2026-12-{n}": hours or weather_hours() for n in range(21, 28)}, starts)
+
+
+def test_kit_is_for_the_next_time_out():
+    c = with_run("2026-12-24", NOW)
+    assert c["label"] == "Kit for today" and c["title"] == "What to wear for your easy run" and (c["value"], c["unit"]) == ("3°", "feels like")
+    assert "5:30 pm" in c["why"] and "thermometer will say 7°" in c["why"] and "Legs: tights" in c["do"] and any("reflective" in x for x in c["do"])
+    assert "Your calendar has it at 12:15 pm" in (noon := with_run("2026-12-24", NOW, {"app-1": "12:15"}))["why"] and not any("reflective" in x for x in noon["do"])
+    c = with_run("2026-12-25", NOW)
+    assert c["label"] == "Kit for tomorrow" and c["title"].startswith("Lay your kit out for tomorrow's easy run") and "10 am" in c["why"]  # Christmas Day is a day off
+    assert with_run("2026-12-24", NOW.replace(hour=21)) is None and with_run("2026-12-24", NOW.replace(hour=13), {"app-1": "12:15"}) is None
+    assert with_run("2026-12-24", NOW, sport="ride", title="Easy ride", indoors=True) is None and with_run("2026-12-24", NOW, sport="strength", title="Core strength") is None
+
+
+def test_no_forecast_means_no_guess():
+    d = day()
+    d["week"]["days"][3]["items"].append({"id": "a", "state": "suggested", "sport": "run", "title": "Easy run", "minutes": 30, "how": ""})
+    assert not any(c["key"].startswith("kit-") for c in insights.build(NOW, d, stats(), [], [], []))
+
+
+def test_what_to_wear():
+    on = lambda sport, **k: wear.kit(sport, wear.during(weather_hours(**k), 600, 60))
+    assert "Legs: shorts" in on("run", temp=20, feels=20, uv=5)["do"] and "Also: sun cream, water" in on("run", temp=20, feels=20, uv=5)["do"]
+    assert any("winter jacket" in x for x in on("ride")["do"]) and any("overshoes" in x for x in on("ride")["do"])
+    assert any("waterproof jacket" in x for x in on("ride", mm=1, pct=90, code=63)["do"]) and "Rain is likely" in on("ride", mm=1, pct=90, code=63)["why"]
+    ice = on("ride", temp=-1, feels=-6)
+    assert ice["risk"] and "indoors" in ice["do"][0]
+    assert on("run", feels=None)["feels"] == 7 and wear.kit("run", []) is None
+    assert [h["hour"] for h in wear.during(weather_hours(), 17 * 60 + 30, 45)] == [17, 18]
